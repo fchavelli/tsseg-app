@@ -228,6 +228,7 @@
     filters: new Set(),
     lit: false,
     depr: false,
+    online: false,
     view: null,
     focus: null, // "search:<key>" | "row:<key>"
     spot: null, // id of a method to point at once, from #m=<id>
@@ -243,6 +244,7 @@
     );
     state.lit = p.get("lit") === "1";
     state.depr = p.get("depr") === "1";
+    state.online = p.get("online") === "1";
     state.view = ["grid", "list"].includes(p.get("view")) ? p.get("view") : null;
     state.spot = BY_ID[p.get("m")] ? p.get("m") : null;
     const fo = p.get("focus") || "";
@@ -257,6 +259,7 @@
     if (state.filters.size) p.set("f", [...state.filters].join(","));
     if (state.lit) p.set("lit", "1");
     if (state.depr) p.set("depr", "1");
+    if (state.online) p.set("online", "1");
     if (state.view) p.set("view", state.view);
     if (state.focus) p.set("focus", state.focus);
     const s = p.toString();
@@ -282,6 +285,7 @@
           m.bar ? D.costs.map((c) => c.label).join(" ") : "",
           TASK[m.task],
           m.task === "cpd" ? "cpd change point" : "sd state segmentation",
+          m.online ? "online streaming" : "",
           ...(m.extras || []),
         ].join(" "),
       ),
@@ -292,6 +296,7 @@
   function status(m) {
     if (m.status === "literature" && !state.lit) return "hide";
     if (m.status === "deprecated" && !state.depr) return "hide";
+    if (m.online && !state.online) return "hide";
     if (state.task !== "all" && m.task !== state.task) return "dim";
     if (state.filters.size) {
       if (!isTsseg(m)) return "dim";
@@ -397,6 +402,7 @@
   }
   const litToggle = toggle("lit", "Literature", "Also show the methods of the taxonomy that tsseg does not implement");
   const deprToggle = toggle("depr", "Deprecated", "Also show the deprecated detectors");
+  const onlineToggle = toggle("online", "Online", "Also show the online detectors with a streaming update API");
   const count = h("span", { class: "tx-count", "aria-live": "polite" });
   const reset = h(
     "button",
@@ -404,7 +410,7 @@
       type: "button",
       class: "tx-reset",
       onclick: () => {
-        Object.assign(state, { q: "", task: "all", lit: false, depr: false, focus: null });
+        Object.assign(state, { q: "", task: "all", lit: false, depr: false, online: false, focus: null });
         state.filters.clear();
         input.value = "";
         update();
@@ -426,6 +432,7 @@
       h("span", { class: "tx-label" }, "Show"),
       litToggle,
       deprToggle,
+      onlineToggle,
       h("span", { class: "tx-spacer" }),
       count,
       reset,
@@ -492,8 +499,17 @@
 
   // ------------------------------------------------------------------ chips
   const chipEls = []; // [element, method]
+  function onlineBadge() {
+    return h("span", {
+      class: "tx-badge-online",
+      role: "img",
+      title: "Online detector: supports streaming updates",
+      "aria-label": "Online detector",
+    }, "↝");
+  }
   function badges(m) {
     const out = [];
+    if (m.online) out.push(onlineBadge());
     if (m.guidance)
       out.push(
         h(
@@ -739,6 +755,7 @@
                 { href: m.url, class: "tx-list-name" },
                 h("span", { class: `tx-dot tx-dot-${m.task}` }),
                 m.name,
+                m.online ? onlineBadge() : null,
                 m.status === "deprecated" ? h("span", { class: "tx-chip-tag" }, "deprecated") : null,
               ),
           lit ? null : h("code", { class: "tx-list-cls" }, m.cls),
@@ -802,6 +819,7 @@
         h("span", { class: `tx-pill is-${m.task}` }, TASK[m.task]),
         lit ? h("span", { class: "tx-pill is-lit" }, "not in tsseg") : null,
         m.status === "deprecated" ? h("span", { class: "tx-pill is-depr" }, "deprecated") : null,
+        m.online ? h("span", { class: "tx-pill is-online" }, "↝ Online") : null,
         m.bench ? h("span", { class: "tx-pill is-bench" }, "TSB-SEG") : null,
       ),
       h("div", { class: "tx-card-name" }, m.name),
@@ -875,6 +893,7 @@
         h("span", { class: "tx-legend-item" }, h("span", { class: "tx-k tx-k-req" }, "K"), "needs the number of change points or states"),
         h("span", { class: "tx-legend-item" }, h("span", { class: "tx-k tx-k-opt" }, "K"), "accepts it (optional)"),
         h("span", { class: "tx-legend-item" }, h("span", { class: "tx-badge-pkg", html: ICON.pkg }), "needs an optional extra"),
+        h("span", { class: "tx-legend-item" }, onlineBadge(), "online detector (streaming update API)"),
         h(
           "span",
           { class: "tx-legend-item" },
@@ -886,7 +905,7 @@
         "p",
         { class: "tx-legend-note" },
         h("b", {}, "Complexity"),
-        " of one run as implemented, default settings, ℓ₂ cost; epochs and sampler or EM iterations omitted. ",
+        " of one run as implemented, default settings, ℓ₂ cost; epoch counts and solver, sampler or EM iteration counts omitted. Online methods: total cost over n streamed points. ",
         h("i", {}, "n"),
         " length, ",
         h("i", {}, "d"),
@@ -992,8 +1011,9 @@
     viewSeg.sync();
     litToggle.sync();
     deprToggle.sync();
+    onlineToggle.sync();
     filterButtons.forEach((b) => b.setAttribute("aria-pressed", String(state.filters.has(b.dataset.key))));
-    const dirty = state.q || state.task !== "all" || state.filters.size || state.lit || state.depr || state.focus;
+    const dirty = state.q || state.task !== "all" || state.filters.size || state.lit || state.depr || state.online || state.focus;
     reset.hidden = !dirty;
     count.replaceChildren(
       h("b", {}, String(shown)),
@@ -1041,6 +1061,7 @@
     readHash();
     input.value = state.q;
     update();
+    spotlight();
   });
   window.matchMedia("(max-width: 900px)").addEventListener("change", () => {
     if (!state.view) update();
@@ -1061,8 +1082,9 @@
     state.spot = null;
     if (m.status === "deprecated" && !state.depr) {
       state.depr = true;
-      update();
     }
+    if (m.online) state.online = true;
+    update();
     const entry = chipEls.find(([, x]) => x === m);
     if (!entry || currentView() !== "grid") return;
     const el = entry[0];

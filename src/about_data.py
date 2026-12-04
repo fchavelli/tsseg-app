@@ -25,16 +25,21 @@ ALGO_ENTRIES: Sequence[AlgoEntry] = (
     AlgoEntry("Beast", "GPL-2.0+", "Rbeast"),
     AlgoEntry("BinSeg", "BSD-2", "ruptures"),
     AlgoEntry("BOCD", "MIT", "hildensia"),
+    AlgoEntry("BOCDOnline", "AGPLv3", "tsseg"),
     AlgoEntry("BottomUp", "BSD-2", "ruptures"),
     AlgoEntry("ChangeFinder", "AGPLv3", "tsseg"),
+    AlgoEntry("ChangeFinderOnline", "AGPLv3", "tsseg"),
     AlgoEntry("ChangeForest", "BSD-3", "changeforest"),
     AlgoEntry("Clap", "BSD-3", "claspy"),
     AlgoEntry("CLaSP", "BSD-3", "claspy"),
+    AlgoEntry("ClaSS", "BSD-3", "claspy"),
     AlgoEntry("DynP", "BSD-2", "ruptures"),
     AlgoEntry("E2USD", "—", "AI4CTS"),
     AlgoEntry("EAgglo", "BSD-3", "aeon"),
     AlgoEntry("ESPRESSO", "—", "cruiseresearchgroup"),
     AlgoEntry("FLUSS", "BSD-3", "aeon"),
+    AlgoEntry("FLOSS", "BSD-3", "stumpy"),
+    AlgoEntry("FOCuS", "GPL-3.0+", "unified_focus"),
     AlgoEntry("GaussianHMM", "AGPLv3", "tsseg"),
     AlgoEntry("GreedyGaussian", "BSD-2", "GGS"),
     AlgoEntry("HdpHsmm", "—", "mattjj/pyhsmm (reimpl.)"),
@@ -61,6 +66,9 @@ ALGO_ENTRIES: Sequence[AlgoEntry] = (
 ALGO_BY_NAME: dict[str, AlgoEntry] = {a.name.lower(): a for a in ALGO_ENTRIES}
 
 SOURCE_URLS = {
+    "ClaSS": "https://github.com/ermshaua/claspy",
+    "FLOSS": "https://github.com/stumpy-dev/stumpy",
+    "FOCuS": "https://github.com/gtromano/unified_focus",
     "Amoc": "https://github.com/deepcharles/ruptures",
     "AutoPlait": "https://www.dm.sanken.osaka-u.ac.jp/~yasuko/software.html",
     "Beast": "https://github.com/zhaokg/Rbeast",
@@ -129,6 +137,12 @@ METRIC_ENTRIES: Sequence[MetricEntry] = (
     # CPD
     MetricEntry(
         "F1 Score", "CPD", "Classic precision / recall / F1 with a hard margin tolerance around each true change point"
+    ),
+    MetricEntry(
+        "Online F1@D",
+        "CPD",
+        "Online tab: alarm-time precision / recall / F1 under a detection deadline, "
+        "with detection delay, false-alarm rate and localization error",
     ),
     MetricEntry(
         "Gaussian F1",
@@ -234,6 +248,8 @@ def build_algo_table(runtime_detectors: dict) -> str:
         a = get_algo_entry(name)
         is_cpd = info.detector_type == "change_point_detection"
         task = '<span class="ts-tag is-cpd">CPD</span>' if is_cpd else '<span class="ts-tag is-sd">SD</span>'
+        if info.is_online:
+            task += '<span class="ts-tag is-online">Online</span>'
         search, criterion = tx.placement(cls_name) or ("—", "—")
         complexity = tx.complexity_html(cls_name) or "—"
         license_name = a.license if a else "—"

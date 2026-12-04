@@ -28,6 +28,7 @@ An interactive web application for **Time Series Segmentation**, powered by [tss
 - **Built-in datasets** - MoCap (CMU 86) and reproducible synthetic series with recurring states
 - **Dynamic parameter tuning** - interactive sliders, dropdowns, and text inputs
 - **Multi-algorithm comparison** - side-by-side visual comparison
+- **Online segmentation** - causal replay with Play/Pause/Step, alarm timing, event export and F1 under a deadline
 - **Standard metrics** - F1, Covering, ARI, NMI, SMS, and an SMS error-type breakdown
 - **Export results** - download predictions and scores as CSV
 - **Taxonomy** - the interactive map of the detectors from the [documentation](https://fchavelli.github.io/tsseg/taxonomy.html): search procedure × homogeneity criterion
@@ -64,6 +65,8 @@ tsseg-app/
 │   ├── data.py             # Data loading (synthetic, MoCap, CSV)
 │   ├── home.py             # Top bar, Home tab and tab headings (HTML)
 │   ├── metrics.py          # Evaluation metrics wrapper
+│   ├── online.py           # Per-session streaming replay and causal normalization
+│   ├── online_ui.py        # Online controls, alarm log, export and deadline evaluation
 │   ├── params.py           # Dynamic parameter rendering
 │   ├── plotting.py         # Plotly visualization
 │   ├── style.py            # Gradio theme, CSS and head script (look of the documentation)
@@ -88,6 +91,7 @@ tsseg-app/
 |-----|-------------|
 | **Data** | Load synthetic, MoCap, or upload CSV data |
 | **Segmentation** | Choose algorithm, tune parameters, run detection |
+| **Online** | Replay arriving samples, inspect estimated changes and alarm times, export events and score detection deadlines |
 | **Comparison** | Compare multiple algorithm runs side by side |
 | **Evaluation** | Compute F1, ARI, SMS, etc. when ground truth is available; inspect SMS delay, transition, isolation and missing errors |
 | **Taxonomy** | The interactive grid of the documentation: every detector by search procedure and homogeneity criterion, with filters, search and a card per method |
@@ -96,6 +100,44 @@ tsseg-app/
 Detectors carry the names of the documentation (PELT, GGS, Gaussian HMM, …). In the CPD algorithm menu, state detectors carry a compact **[SD]** badge. Their state labels can still be evaluated with SD metrics after a run.
 
 Synthetic data uses a minimum segment length, distinct channel profiles and a reproducible seed. Level matching at boundaries is optional and off by default because it can hide genuine level changes. Gaussian-process patterns are sampled on a bounded knot grid and interpolated, so the full 10,000-point range stays practical.
+
+## Online segmentation
+
+Choose **Try online detection** on Home for a reproducible mean-shift example, or load any series in Data and open
+**Online**. This is a streaming replay of a finite series. It uses the real `update` API of tsseg; each detector
+receives consecutive blocks without access to future samples. The tab discovers installed detectors tagged
+`capability:online`, including BOCD online, ChangeFinder online, ClaSS, FLOSS and FOCuS. Univariate detectors
+require one selected channel; multivariate detectors also offer all channels.
+
+The interface separates detector configuration from playback. **Play** starts or resumes, **Pause** preserves
+state, **Step** ingests one block, and **Reset** creates a fresh replay. Points per update and the update interval
+control playback speed; event positions and detection times remain invariant to chunking. Changing the detector,
+channel, normalization or parameters resets the replay. Loading a new series also clears previous comparison and
+evaluation results. Detector state is private to each browser session.
+
+Batch segmentation uses full-series z-normalization. Online replay defaults to raw values and optionally uses an
+expanding z-score calculated independently for each channel, including the current sample. Neither mode uses
+future data or ground truth. Expanding normalization can attenuate persistent changes. The plot shows only observed
+raw values, with estimated change locations and a separate alarm timeline. For display, it samples at most 3,000
+signal points and shows the latest 200 events; the table and CSV retain every event.
+
+The event log uses zero-based `position`, `detection_time`, `latency = detection_time - position`, and `score`
+(empty when the detector supplies no score). Score scales differ between detectors. Warm-up samples count as
+stream samples. ClaSS and FLOSS default to a 10,000-sample warm-up/window; adjust `n_warmup` or
+`sliding_window_size` for shorter series. Reaching the end stops playback without calling batch finalization,
+so a detector still warming up may emit no events.
+
+After a labelled replay completes, **Online evaluation** uses `OnlineF1Score(max_delay=D)`. An alarm matches a
+true change when its detection time falls in `[change, min(change + D, next_change))`; duplicate and late alarms
+are false alarms. The report includes precision, recall, mean/median detection delay, false alarms per 10,000
+observed samples, and localization error. Detection delay uses the true change; the event log's latency uses the
+estimated location. Delay and localization are undefined when no alarms match. Completed replays can also be added
+to Comparison for ordinary boundary metrics; those metrics do not measure alarm delay.
+
+Online support requires the current **tsseg main branch** (already specified by `requirements.txt` and
+`pyproject.toml`), including `BaseOnlineSegmenter` and `OnlineF1Score`. To refresh an older installation, run
+`python -m pip install --upgrade -r requirements.txt`. The tab displays an installation message when the online API
+is absent, while batch features remain available.
 
 ## GPU Algorithms on CPU
 

@@ -28,6 +28,18 @@
 }
 
 /* ------------------------------------------------------------- base */
+.ts-stream-status, .ts-online-intro {
+  padding: 1rem 1.15rem; border: 1px solid var(--ts-line); border-radius: 12px;
+  background: var(--ts-card); color: var(--ts-text);
+}
+.ts-stream-status > div:first-child { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; }
+.ts-stream-status b { color: var(--ts-green); }
+.ts-stream-status span, .ts-stream-status p, .ts-online-intro p { color: var(--ts-muted); font-size: 0.88rem; }
+.ts-stream-status p:empty { display: none; }
+.ts-stream-progress { height: 6px; margin-top: 0.7rem; background: var(--ts-surface); border-radius: 4px; overflow: hidden; }
+.ts-stream-progress i { display: block; height: 100%; background: var(--ts-green); transition: width 0.15s; }
+.ts-online-intro { margin-top: 1.4rem; border-left: 3px solid var(--ts-green); }
+.ts-tag.is-online { color: var(--ts-green); background: var(--ts-green-soft); }
 .gradio-container { width: 100% !important; max-width: 1440px !important; margin: 0 auto !important; }
 .gradio-container > .main { max-width: 100% !important; }
 .ts-tabs, .ts-tabs > .tabitem { min-width: 0; }

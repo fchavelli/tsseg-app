@@ -26,8 +26,8 @@
    "key": "convex",
    "task": "cpd",
    "name": "Convex relaxation",
-   "short": "ℓ₁ penalty on the jumps of a piecewise fit.",
-   "long": "Fit a piecewise model (level, trend) with an ℓ₁ penalty on its jumps, as in the fused lasso: most jumps are exactly zero, and the others are the change points."
+   "short": "ℓ₁ penalty selects change points or candidates for post-selection.",
+   "long": "Fit a piecewise model (level, trend) with an ℓ₁ penalty on its jumps, as in the fused lasso: most jumps are exactly zero. Nonzero jumps identify change points directly or provide candidates for post-selection. Cachalot combines Lasso candidates with reduced dynamic programming, optimal over subsets of those candidates."
   },
   {
    "key": "optimal",
@@ -126,6 +126,36 @@
    "typical": false
   },
   {
+   "name": "ChangeFinder online",
+   "cls": "ChangeFinderOnlineDetector",
+   "page": "changefinder_online",
+   "search": "profile",
+   "row": "model",
+   "approach": "online: alarm when the two-stage outlier score crosses a threshold",
+   "ref": "Takeuchi & Yamanishi (2006), TKDE",
+   "cx": "dn",
+   "cx_html": "O(<i>d</i><i>n</i>)",
+   "deep": false,
+   "status": "tsseg",
+   "bench": false,
+   "typical": false
+  },
+  {
+   "name": "FOCuS",
+   "cls": "FOCuSDetector",
+   "page": "focus",
+   "search": "profile",
+   "row": "model",
+   "approach": "online: exact likelihood ratio of a change in mean, functional pruning",
+   "ref": "Romano et al. (2023), JMLR",
+   "cx": "n log n",
+   "cx_html": "O(<i>n</i> log <i>n</i>)",
+   "deep": false,
+   "status": "tsseg",
+   "bench": false,
+   "typical": false
+  },
+  {
    "name": "SST",
    "cls": "SSTDetector",
    "page": "sst",
@@ -213,6 +243,21 @@
    "deep": false,
    "status": "tsseg",
    "bench": true,
+   "typical": false
+  },
+  {
+   "name": "FLOSS",
+   "cls": "FLOSSDetector",
+   "page": "floss",
+   "search": "profile",
+   "row": "shapes",
+   "approach": "online: one-directional arc curve of the matrix profile in a sliding window",
+   "ref": "Gharghabi et al. (2017), ICDM",
+   "cx": "dn w log w",
+   "cx_html": "O(<i>d</i><i>n</i> <i>w</i> log <i>w</i>)",
+   "deep": false,
+   "status": "tsseg",
+   "bench": false,
    "typical": false
   },
   {
@@ -381,6 +426,21 @@
    "typical": false
   },
   {
+   "name": "ClaSS",
+   "cls": "ClaSSDetector",
+   "page": "class",
+   "search": "binseg",
+   "row": "shapes",
+   "approach": "online: splits the segment since the last change point in a sliding window",
+   "ref": "Ermshaus et al. (2024), PVLDB",
+   "cx": null,
+   "cx_html": null,
+   "deep": false,
+   "status": "tsseg",
+   "bench": false,
+   "typical": false
+  },
+  {
    "name": "Prophet",
    "cls": "ProphetDetector",
    "page": "prophet",
@@ -393,6 +453,36 @@
    "deep": false,
    "status": "tsseg",
    "bench": true,
+   "typical": false
+  },
+  {
+   "name": "l1 TF",
+   "cls": "TrendFilteringDetector",
+   "page": "l1tf",
+   "search": "convex",
+   "row": "model",
+   "approach": "kinks of the l1-penalised piecewise-linear trend",
+   "ref": "Kim et al. (2009), SIAM Rev.",
+   "cx": "dn",
+   "cx_html": "O(<i>d</i><i>n</i>)",
+   "deep": false,
+   "status": "tsseg",
+   "bench": false,
+   "typical": false
+  },
+  {
+   "name": "Cachalot",
+   "cls": "CachalotDetector",
+   "page": "cachalot",
+   "search": "convex",
+   "row": "model",
+   "approach": "hybrid: Lasso candidates + reduced DP, optimal over candidate subsets",
+   "ref": "Harchaoui & Lévy-Leduc (2007; 2010)",
+   "cx": "d(n K + K^3)",
+   "cx_html": "O(<i>d</i>(<i>n</i> <i>K</i> + <i>K</i><sup>3</sup>))",
+   "deep": false,
+   "status": "tsseg",
+   "bench": false,
    "typical": false
   },
   {
@@ -461,13 +551,28 @@
    "page": "bocd",
    "search": "bayes",
    "row": "model",
-   "approach": "Bayesian run-length posterior (offline run of an online method)",
-   "ref": "Adams & MacKay (2007)",
-   "cx": "dn + n^3",
-   "cx_html": "O(<i>d</i><i>n</i> + <i>n</i><sup>3</sup>)",
+   "approach": "offline Gaussian MAP partition with full covariance; m candidate vertices",
+   "ref": "Fearnhead (2006); Fearnhead & Liu (2007)",
+   "cx": "nd^2 + m^2 d^3",
+   "cx_html": "O(<i>n</i><i>d</i><sup>2</sup> + <i>m</i><sup>2</sup> <i>d</i><sup>3</sup>)",
    "deep": false,
    "status": "tsseg",
    "bench": true,
+   "typical": false
+  },
+  {
+   "name": "BOCD online",
+   "cls": "BOCDOnlineDetector",
+   "page": "bocd_online",
+   "search": "bayes",
+   "row": "model",
+   "approach": "online: run length posterior, Gaussian with independent channels",
+   "ref": "Adams & MacKay (2007), arXiv",
+   "cx": "dn^2",
+   "cx_html": "O(<i>d</i><i>n</i><sup>2</sup>)",
+   "deep": false,
+   "status": "tsseg",
+   "bench": false,
    "typical": false
   },
   {
@@ -636,6 +741,21 @@
    "typical": false
   },
   {
+   "name": "Laplacian",
+   "cls": "LaplacianDetector",
+   "page": "laplacian",
+   "search": "cluster",
+   "row": "distrib",
+   "approach": "spectral clustering of a recurrence graph of windows",
+   "ref": "McFee & Ellis (2014), ISMIR",
+   "cx": "dn^2 + n^3",
+   "cx_html": "O(<i>d</i><i>n</i><sup>2</sup> + <i>n</i><sup>3</sup>)",
+   "deep": false,
+   "status": "tsseg",
+   "bench": false,
+   "typical": false
+  },
+  {
    "name": "PaTSS",
    "cls": "PatssDetector",
    "page": "patss",
@@ -707,22 +827,10 @@
    "ref": "Chen & Zhang (2015)"
   },
   {
-   "name": "TV Lasso",
-   "search": "convex",
-   "row": "model",
-   "ref": "Harchaoui & Lévy-Leduc (2010)"
-  },
-  {
    "name": "fast group LARS",
    "search": "convex",
    "row": "model",
    "ref": "Vert & Bleakley (2010)"
-  },
-  {
-   "name": "ℓ₁ trend filtering",
-   "search": "convex",
-   "row": "model",
-   "ref": "Kim et al. (2009)"
   },
   {
    "name": "FPOP / SNIP",

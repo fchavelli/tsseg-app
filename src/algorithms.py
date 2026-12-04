@@ -34,6 +34,11 @@ class DetectorInfo:
     complexity: str = ""  # time complexity as HTML, from the taxonomy of the documentation
 
     @property
+    def is_online(self) -> bool:
+        """Whether the detector implements the streaming event API."""
+        return bool(self.tags.get("capability:online", False))
+
+    @property
     def dependencies(self) -> list[str]:
         """Return list of extra Python dependencies."""
         deps = self.tags.get("python_dependencies") or []
@@ -174,7 +179,8 @@ def get_all_detectors() -> Dict[str, DetectorInfo]:
         if name in _EXCLUDED_DETECTORS:
             logger.debug("Excluding detector %s (in _EXCLUDED_DETECTORS)", name)
             continue
-        tags = getattr(cls, "_tags", {}) or {}
+        # Online classes inherit their task and capabilities from their base.
+        tags = cls.get_class_tags() if hasattr(cls, "get_class_tags") else getattr(cls, "_tags", {}) or {}
         detector_type = tags.get("detector_type", "unknown")
         short_name = _strip_detector_suffix(name)
         info = DetectorInfo(

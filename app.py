@@ -39,6 +39,7 @@ from src.home import (
     tab_head_html,
 )
 from src.metrics import compute_metrics, get_metrics_for_task, summarize_sms_errors
+from src.online_ui import mount_online_tab
 from src.params import (
     apply_sentinel_translations,
     build_data_context,
@@ -123,6 +124,8 @@ def _get_detector_choices(task_label: str) -> list[tuple[str, str]]:
         detectors.update(state_detectors)
     choices = []
     for name, info in sorted(detectors.items(), key=lambda item: item[1].display_name.lower()):
+        if info.is_online:
+            continue
         label = info.display_name or name
         if task == "change_point_detection" and info.detector_type == "state_detection":
             label = f"{label} [SD]"
@@ -210,6 +213,7 @@ def create_app() -> gr.Blocks:
 
         # -- Header --
         n_metrics = len(get_metrics_for_task("change_point_detection")) + len(get_metrics_for_task("state_detection"))
+        n_metrics += int(any(info.is_online for info in all_detectors.values()))
         gr.HTML(header_html(), apply_default_css=False, elem_classes="ts-html")
 
         with gr.Tabs(elem_classes="ts-tabs") as tabs:
@@ -223,6 +227,7 @@ def create_app() -> gr.Blocks:
                         with gr.Row(elem_classes="ts-hero-actions"):
                             start_btn = gr.Button("Get started  →", variant="primary", size="lg")
                             sample_btn = gr.Button("Segment the sample dataset", variant="secondary", size="lg")
+                            online_btn = gr.Button("Try online detection", variant="secondary", size="lg")
                     with gr.Column(scale=9, min_width=320):
                         gr.HTML(hero_art_html(), apply_default_css=False, elem_classes="ts-html")
                 gr.HTML(
@@ -240,7 +245,7 @@ def create_app() -> gr.Blocks:
                         "Step 1 · Data",
                         "Load a series",
                         "A labelled motion-capture recording, a synthetic series with recurring states, or your own "
-                        "CSV. Channels are z-normalised before segmentation.",
+                        "CSV. Batch segmentation z-normalises each channel; Online has its own causal preprocessing.",
                     ),
                     apply_default_css=False,
                     elem_classes="ts-html",
@@ -856,6 +861,8 @@ def create_app() -> gr.Blocks:
                     outputs=[seg_data_preview, seg_result_plot],
                 )
 
+            mount_online_tab(data_state, runs_state, all_detectors)
+
             # ==================================================================
             # TAB 3 — COMPARISON
             # ==================================================================
@@ -864,7 +871,7 @@ def create_app() -> gr.Blocks:
                     tab_head_html(
                         "Step 3 · Comparison",
                         "Compare runs",
-                        "Every run added from the Segmentation tab, one row each, under the ground truth.",
+                        "Completed runs from Segmentation and Online, one row each, under the ground truth.",
                     ),
                     apply_default_css=False,
                     elem_classes="ts-html",
@@ -874,13 +881,13 @@ def create_app() -> gr.Blocks:
                     refresh_compare_btn = gr.Button("Refresh", variant="primary")
                     clear_runs_btn = gr.Button("Clear all runs", variant="stop")
 
-                compare_info = gr.Markdown("*Add runs from the Segmentation tab.*")
+                compare_info = gr.Markdown("*Add completed runs from Segmentation or Online.*")
                 compare_plot = gr.Plot(label="Multi-algorithm comparison")
                 compare_table = gr.Dataframe(label="Run summary", interactive=False)
 
                 def refresh_comparison(ts_data, runs):
                     if not runs:
-                        return "No runs to compare. Add runs from the Segmentation tab.", None, None
+                        return "No runs to compare. Add runs from Segmentation or Online.", None, None
                     if ts_data is None:
                         return "No data loaded.", None, None
 
@@ -1026,7 +1033,7 @@ def create_app() -> gr.Blocks:
                             None,
                         )
                     if not runs:
-                        return "No runs to evaluate. Add runs from the Segmentation tab.", None, None, None, None
+                        return "No runs to evaluate. Add runs from Segmentation or Online.", None, None, None, None
 
                     task = TASK_LABELS[task_label]
                     selected = cpd_metrics if task == "change_point_detection" else state_metrics
@@ -1198,6 +1205,59 @@ def create_app() -> gr.Blocks:
             load_example,
             outputs=[data_state, data_ctx_state, data_info, data_plot],
         ).then(lambda: gr.Tabs(selected="tab_seg"), outputs=tabs)
+
+        def load_online_example():
+            ts_data = generate_synthetic_series(
+                length=1000, n_segments=4, n_dims=1, pattern="constant", noise_level=0.5, random_state=42
+            )
+            figure = make_annotation_figure(
+                ts_data.signal,
+                ts_data.change_points,
+                ts_data.ground_truth,
+                ts_data.name,
+                build_segment_color_map(ts_data.n_states, 1),
+            )
+            return (
+                ts_data,
+                build_data_context(ts_data.signal),
+                "**Online example** — 1,000 samples, one channel, four constant segments with noise.",
+                figure,
+            )
+
+        online_btn.click(load_online_example, outputs=[data_state, data_ctx_state, data_info, data_plot]).then(
+            lambda: gr.Tabs(selected="tab_online"), outputs=tabs
+        )
+
+        # Runs belong to a source series. Loading another source must also
+        # clear comparison/evaluation artifacts, including downloaded scores.
+        data_state.change(
+            lambda: (
+                [],
+                None,
+                "Add completed runs from Segmentation or Online.",
+                None,
+                None,
+                "",
+                None,
+                None,
+                None,
+                None,
+                gr.update(value=None, visible=False),
+            ),
+            outputs=[
+                runs_state,
+                last_run_state,
+                compare_info,
+                compare_plot,
+                compare_table,
+                eval_results_md,
+                eval_table,
+                eval_chart,
+                eval_sms_table,
+                eval_sms_chart,
+                export_file,
+            ],
+        )
 
     return app
 
