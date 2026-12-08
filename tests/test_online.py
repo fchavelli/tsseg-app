@@ -108,9 +108,14 @@ def test_sessions_and_reset_do_not_share_detector_state(data):
     assert first.cursor == 200
 
 
+class UnivariateRecorder(RecordingDetector):
+    _tags = {"capability:univariate": True, "capability:multivariate": False}
+
+
 def test_channel_selection_and_capability_checks():
+    # FOCuS takes several channels since tsseg 0.5.1 (MD-FOCuS): a test detector stays univariate
     data = TimeSeriesData(np.arange(60, dtype=float).reshape(20, 3))
-    info = info_for(FOCuSDetector)
+    info = info_for(UnivariateRecorder)
     with pytest.raises(ValueError, match="univariate"):
         OnlineSession.create(data, info, {})
     session = OnlineSession.create(data, info, {}, channel="2")
