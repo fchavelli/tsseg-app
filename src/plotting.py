@@ -21,6 +21,7 @@ INK = "#1f2328"
 MUTED = "#5b6b80"
 FAINT = "#8c959f"
 LINE = "#e3e8ef"
+ACCENT = "#2d5fb4"
 
 # States: the three colours of the logo, then hues of the same lightness
 STATE_COLORS = [
@@ -57,11 +58,6 @@ def state_letter(state: int) -> str:
 def build_segment_color_map(n_segments: int, n_dims: int) -> list[list[str]]:
     """Colour of each state (repeated per channel, for backward compatibility)."""
     return [[STATE_COLORS[i % len(STATE_COLORS)]] * max(1, n_dims) for i in range(n_segments)]
-
-
-def build_cpd_color_map(n_segments: int, n_dims: int) -> list[list[str]]:
-    """Alternating neutral greys for change point predictions (no state identity)."""
-    return [[_CPD_BANDS[i % 2]] * max(1, n_dims) for i in range(n_segments)]
 
 
 def _iter_segments(states: Sequence[int]) -> Iterable[tuple[int, int, int]]:
@@ -204,25 +200,6 @@ def _style(fig: go.Figure, height: int, legend: bool = False) -> go.Figure:
     return fig
 
 
-def _left_titles(fig: go.Figure, titles: Sequence[str]) -> None:
-    """Subplot titles flush left above each row: bold name, then muted detail."""
-    for row, text in enumerate(titles, start=1):
-        axis = fig.layout["yaxis" if row == 1 else f"yaxis{row}"]
-        top = axis.domain[1] if axis.domain else 1
-        fig.add_annotation(
-            text=text,
-            x=0,
-            xref="paper",
-            xanchor="left",
-            y=top,
-            yref="paper",
-            yanchor="bottom",
-            yshift=4,
-            showarrow=False,
-            font=dict(size=13.5, color=INK, family=FONT),
-        )
-
-
 def _title(name: str, detail: str = "") -> str:
     detail_html = f'  <span style="color:{MUTED};font-weight:400">{detail}</span>' if detail else ""
     return f"<b>{name}</b>{detail_html}"
@@ -239,32 +216,181 @@ def _describe_states(states) -> str:
 # --------------------------------------------------------------------------
 
 
-def make_annotation_figure(
+# Track colours: the states, then two greys for the segments of a change point prediction
+_TRACK_GREYS = ["#d3d9e1", "#eef1f5"]
+SERIES_HEIGHT = 300
+TRACK_HEIGHT = 28
+
+
+def _segment_values(states: np.ndarray | None, cps: Sequence[int], n: int) -> tuple[np.ndarray, list[str]]:
+    """Per-point colour index of a track and the hover text of each point's segment."""
+    if states is not None:
+        values = np.mod(states, len(STATE_COLORS))
+        return values, [f"state {state_letter(int(s))}" for s in states]
+    edges = [0, *cps, n]
+    values = np.empty(n, dtype=int)
+    for i, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
+        values[a:b] = len(STATE_COLORS) + i % 2
+    return values, []
+
+
+def make_workbench_figure(
     signal: np.ndarray,
-    change_points: Sequence[int],
-    states: Sequence[int],
-    title: str,
-    color_map: list[list[str]],
+    tracks: Sequence[dict] = (),
+    highlight: int | None = 0,
+    truth_cps: Optional[Sequence[int]] = None,
 ) -> go.Figure:
-    """A series with its states as bands and its change points as strokes."""
-    n_samples, n_dims = signal.shape
-    fig = go.Figure()
-    _state_panel(fig, signal, states, change_points, color_map)
-    _style(fig, height=min(300 + 18 * n_dims, 440))
-    if title:
-        fig.update_layout(title=dict(text=_title(title, "ground truth · " + _describe_states(states))))
+    """The series on top and one thin segmentation track per entry below, on a shared time axis.
+
+    Parameters
+    ----------
+    signal : np.ndarray
+        The series, shape (n_timepoints, n_channels).
+    tracks : sequence of dict
+        Each with ``label``, ``states`` (array of n labels, or ``None`` for a
+        change point prediction) and ``cps`` (interior change points). The
+        ground truth, when known, is the first track.
+    highlight : int or None
+        Index of the track whose segmentation is drawn behind the series (its
+        label is bold); ``None`` draws the bare series.
+    truth_cps : sequence of int, optional
+        True change points, dotted across the tracks and behind a highlighted
+        change point prediction.
+    """
+    n = signal.shape[0]
+    tracks = list(tracks)
+    if highlight is not None and not 0 <= highlight < len(tracks):
+        highlight = None
+    n_tracks = len(tracks)
+    rows = 2 if n_tracks else 1
+    gap = 34
+    tracks_height = TRACK_HEIGHT * n_tracks
+    height = SERIES_HEIGHT + (gap + tracks_height if n_tracks else 0) + 46
+    if rows == 2:
+        plot_h = SERIES_HEIGHT + gap + tracks_height
+        fig = make_subplots(
+            rows=2,
+            cols=1,
+            shared_xaxes=True,
+            row_heights=[
+                SERIES_HEIGHT / (SERIES_HEIGHT + tracks_height),
+                tracks_height / (SERIES_HEIGHT + tracks_height),
+            ],
+            vertical_spacing=gap / plot_h,
+        )
+        row = 1
     else:
-        fig.update_layout(margin=dict(t=16))
-    return fig
+        fig = go.Figure()
+        row = None
 
+    # -- the series, with the highlighted segmentation behind it
+    if highlight is None:
+        _series(fig, signal, row)
+    else:
+        track = tracks[highlight]
+        if track.get("states") is not None:
+            states = np.asarray(track["states"])
+            _state_panel(
+                fig, signal, states, track.get("cps") or [], build_segment_color_map(int(states.max()) + 1, 1), row
+            )
+        else:
+            _cpd_panel(fig, signal, list(track.get("cps") or []), truth_cps, row)
 
-def make_signal_figure(signal: np.ndarray, title: str = "Signal") -> go.Figure:
-    """A series without ground truth: channels only."""
-    n_samples, n_dims = signal.shape
-    fig = go.Figure()
-    _series(fig, signal, None, legend=n_dims > 1)
-    _style(fig, height=320, legend=n_dims > 1)
-    fig.update_layout(title=dict(text=_title(title, "no ground truth")))
+    # -- the tracks: one heatmap, its columns cut at every boundary of every track
+    if n_tracks:
+        per_track = [_segment_values(t.get("states"), list(t.get("cps") or []), n) for t in tracks]
+        cuts = {0, n}
+        for values, _ in per_track:
+            cuts.update((np.flatnonzero(np.diff(values)) + 1).tolist())
+        for t in tracks:
+            cuts.update(int(c) for c in t.get("cps") or [] if 0 < int(c) < n)
+        cuts = sorted(cuts)
+        starts = np.asarray(cuts[:-1])
+        z = np.stack([values[starts] for values, _ in per_track])
+        text = []
+        for (values, names), t in zip(per_track, tracks):
+            if names:
+                text.append([f"{t['label']} · {names[a]}" for a in starts])
+            else:
+                seg = np.searchsorted(np.asarray(sorted(t.get("cps") or [])), starts, side="right")
+                text.append([f"{t['label']} · segment {k + 1}" for k in seg])
+        colors = STATE_COLORS + _TRACK_GREYS
+        k = len(colors)
+        scale = []
+        for i, c in enumerate(colors):
+            scale += [[i / k, c], [(i + 1) / k, c]]
+        fig.add_trace(
+            go.Heatmap(
+                x=np.asarray(cuts, dtype=float) - 0.5,
+                y=np.arange(n_tracks),
+                z=z,
+                zmin=-0.5,
+                zmax=k - 0.5,
+                colorscale=scale,
+                showscale=False,
+                ygap=5,
+                text=text,
+                hovertemplate="%{text}<extra></extra>",
+            ),
+            row=2,
+            col=1,
+        )
+        # ink ticks at the change points of the change point predictions
+        xs, ys = [], []
+        for r, t in enumerate(tracks):
+            if t.get("states") is None:
+                for c in t.get("cps") or []:
+                    xs += [c - 0.5, c - 0.5, None]
+                    ys += [r - 0.36, r + 0.36, None]
+        if xs:
+            fig.add_trace(
+                go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=INK, width=2), hoverinfo="skip"),
+                row=2,
+                col=1,
+            )
+        # state letters on the wide segments
+        for r, (t, (values, names)) in enumerate(zip(tracks, per_track)):
+            if t.get("states") is None:
+                continue
+            for a, b, s in _iter_segments(t["states"]):
+                if b - a >= 0.05 * n:
+                    fig.add_annotation(
+                        x=(a + b) / 2 - 0.5,
+                        y=r,
+                        xref="x2",
+                        yref="y2",
+                        text=f"<b>{state_letter(s)}</b>",
+                        showarrow=False,
+                        font=dict(size=10, color=_shade(STATE_COLORS[s % len(STATE_COLORS)], 0.32, 0.55), family=FONT),
+                    )
+        # the true change points, dotted across the tracks
+        for c in truth_cps or []:
+            _vline(fig, 2, c - 0.5, color=FAINT, width=1, dash="dot")
+        labels = [t["label"] if len(t["label"]) <= 26 else t["label"][:25] + "…" for t in tracks]
+        ticktext = [
+            f'<b style="color:{ACCENT}">{lab}</b>' if r == highlight else f'<span style="color:{MUTED}">{lab}</span>'
+            for r, lab in enumerate(labels)
+        ]
+        fig.update_yaxes(
+            row=2,
+            col=1,
+            tickvals=list(range(n_tracks)),
+            ticktext=ticktext,
+            autorange="reversed",
+            showgrid=False,
+            zeroline=False,
+            ticks="",
+            tickfont=dict(size=12, color=INK),
+            nticks=None,
+            fixedrange=True,
+        )
+
+    _style(fig, height=height)
+    width = max([len(t["label"]) for t in tracks] + [6])
+    fig.update_layout(margin=dict(t=14, b=34, l=min(40 + 6.6 * min(width, 26), 220), r=14), hovermode="closest")
+    fig.update_xaxes(range=[-0.5, n - 0.5])
+    if rows == 2:
+        fig.update_xaxes(showline=False, ticks="", showticklabels=False, row=1, col=1)
     return fig
 
 
@@ -337,109 +463,6 @@ def make_online_figure(signal: np.ndarray, events: np.ndarray, truth_cps=None, c
     fig.update_xaxes(range=[-0.5, max(n - 0.5, 1)])
     fig.update_xaxes(title_text="Sample index (zero-based)", row=2, col=1)
     fig.update_yaxes(title_text="Event", dtick=max(1, len(recent) // 5), row=2, col=1)
-    return fig
-
-
-def make_comparison_figure(
-    signal: np.ndarray,
-    truth_states: Optional[Sequence[int]],
-    truth_cps: Optional[Sequence[int]],
-    pred_states: Optional[Sequence[int]],
-    pred_cps: Optional[Sequence[int]],
-    color_map: list[list[str]],
-    *,
-    fallback_states: Optional[Sequence[int]] = None,
-    task: str = "change_point_detection",
-) -> go.Figure:
-    """Ground truth above the prediction, on a shared time axis.
-
-    A change point prediction (task ``change_point_detection``) is drawn with
-    neutral bands, so that it does not suggest states, and the true change
-    points are dotted on it.
-    """
-    has_truth = truth_states is not None
-    n_rows = 2 if has_truth else 1
-    fig = make_subplots(rows=n_rows, cols=1, shared_xaxes=True, vertical_spacing=0.12)
-    titles = []
-    if has_truth:
-        _state_panel(fig, signal, truth_states, truth_cps or [], color_map, row=1)
-        titles.append(_title("Ground truth", _describe_states(truth_states)))
-
-    row = 2 if has_truth else 1
-    is_cpd = task == "change_point_detection"
-    if pred_states is not None and not is_cpd:
-        _state_panel(fig, signal, pred_states, pred_cps or [], color_map, row=row)
-        titles.append(_title("Prediction", "states · " + _describe_states(pred_states)))
-    elif pred_cps is not None and (len(pred_cps) or fallback_states is None):
-        _cpd_panel(fig, signal, list(pred_cps), truth_cps if has_truth else None, row=row)
-        detail = f"{len(pred_cps)} change point{'s' if len(pred_cps) != 1 else ''}"
-        if has_truth:
-            detail += " · dotted: true change points"
-        titles.append(_title("Prediction", detail))
-    elif fallback_states is not None:
-        _state_panel(fig, signal, fallback_states, pred_cps or [], color_map, row=row)
-        titles.append(_title("Prediction", _describe_states(fallback_states)))
-    else:
-        _cpd_panel(fig, signal, [], truth_cps if has_truth else None, row=row)
-        titles.append(_title("Prediction", "no change point"))
-
-    _left_titles(fig, titles)
-    _style(fig, height=300 * n_rows)
-    fig.update_xaxes(title_text="time", title_font=dict(size=12, color=FAINT), row=n_rows, col=1)
-    return fig
-
-
-def make_multi_comparison_figure(
-    signal: np.ndarray,
-    runs: list[dict],
-    truth_states: Optional[Sequence[int]] = None,
-    truth_cps: Optional[Sequence[int]] = None,
-) -> go.Figure:
-    """One row per run (and the ground truth first), on a shared time axis.
-
-    Parameters
-    ----------
-    signal : np.ndarray
-        The input signal, shape (n_timestamps, n_dims).
-    runs : list of dict
-        Each dict has keys: 'name', 'pred_states', 'pred_cps', 'task'.
-    truth_states, truth_cps : optional ground truth.
-    """
-    has_truth = truth_states is not None
-    n_rows = len(runs) + (1 if has_truth else 0)
-    if n_rows == 0:
-        return go.Figure()
-
-    n_states_max = 1
-    if has_truth:
-        n_states_max = max(n_states_max, int(np.max(truth_states)) + 1)
-    for run in runs:
-        if run.get("pred_states") is not None:
-            n_states_max = max(n_states_max, int(np.max(run["pred_states"])) + 1)
-    color_map = build_segment_color_map(n_states_max, signal.shape[1])
-
-    fig = make_subplots(rows=n_rows, cols=1, shared_xaxes=True, vertical_spacing=min(0.06, 0.3 / n_rows))
-    titles = []
-    row = 1
-    if has_truth:
-        _state_panel(fig, signal, truth_states, truth_cps or [], color_map, row=row)
-        titles.append(_title("Ground truth", _describe_states(truth_states)))
-        row += 1
-
-    for run in runs:
-        ps = run.get("pred_states")
-        pc = list(run.get("pred_cps", []) or [])
-        if ps is not None and run.get("task", "change_point_detection") == "state_detection":
-            _state_panel(fig, signal, ps, pc, color_map, row=row)
-            titles.append(_title(run["name"], "states · " + _describe_states(ps)))
-        else:
-            _cpd_panel(fig, signal, pc, truth_cps if has_truth else None, row=row)
-            titles.append(_title(run["name"], f"{len(pc)} change point{'s' if len(pc) != 1 else ''}"))
-        row += 1
-
-    _left_titles(fig, titles)
-    _style(fig, height=max(230 * n_rows, 420))
-    fig.update_xaxes(title_text="time", title_font=dict(size=12, color=FAINT), row=n_rows, col=1)
     return fig
 
 

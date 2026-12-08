@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import tempfile
 from html import escape
+from types import SimpleNamespace
 
 import gradio as gr
 import pandas as pd
@@ -54,7 +55,7 @@ def mount_online_tab(data_state, runs_state, detectors):
             tab_head_html(
                 "Streaming · Change point detection",
                 "Watch changes arrive",
-                "Replay the series from Data in order. Each detector sees only arriving samples. "
+                "Replay the series of the Workbench in order. Each detector sees only arriving samples. "
                 "An estimated change can precede its alarm: the timeline shows both, with zero-based sample indices.",
             ),
             apply_default_css=False,
@@ -68,7 +69,9 @@ def mount_online_tab(data_state, runs_state, detectors):
         status = gr.HTML(status_html(None), apply_default_css=False, elem_classes="ts-html")
         with gr.Row(equal_height=False):
             with gr.Column(scale=1, min_width=300):
-                source_info = gr.Markdown("Load a series in **Data**, or choose **Try online detection** on Home.")
+                source_info = gr.Markdown(
+                    "Pick a series in the **Workbench**, or choose **Try online detection** on Home."
+                )
                 detector = gr.Dropdown(
                     choices=choices, value=default, label="Online detector", interactive=bool(choices)
                 )
@@ -195,7 +198,7 @@ def mount_online_tab(data_state, runs_state, detectors):
                 )
                 with gr.Row():
                     export = gr.Button("Export alarm log")
-                    add = gr.Button("Add completed replay to Comparison")
+                    add = gr.Button("Add completed replay to the Workbench runs")
                 download = gr.File(label="Download alarm log", visible=False)
                 with gr.Accordion("Online evaluation", open=True):
                     deadline = gr.Number(value=50, precision=0, minimum=1, label="Detection deadline D (points)")
@@ -229,7 +232,7 @@ def mount_online_tab(data_state, runs_state, detectors):
             if session.error:
                 message = f"Replay stopped: {session.error}. Reset to restart."
             elif session.complete and not message:
-                message = "End of series. Evaluate, export the alarm log, or add this replay to Comparison."
+                message = "End of series. Evaluate, export the alarm log, or add this replay to the Workbench runs."
             return (
                 session,
                 gr.Timer(active=session.running),
@@ -277,7 +280,7 @@ def mount_online_tab(data_state, runs_state, detectors):
             note = notes.get(name, "Warm-up is part of the stream. Playback stops at the last sample.")
             if data is None:
                 return (
-                    "Load a series in **Data**, or choose **Try online detection** on Home.",
+                    "Pick a series in the **Workbench**, or choose **Try online detection** on Home.",
                     gr.update(choices=[], value=None),
                     note,
                 )
@@ -311,8 +314,8 @@ def mount_online_tab(data_state, runs_state, detectors):
                 return gr.skip(), status_html(session, str(exc))
             return (runs or []) + [run], status_html(
                 session,
-                "Replay added. Compare boundaries and batch scores in "
-                "Comparison and Evaluation; alarm delays are evaluated here.",
+                "Replay added: it is now a track and a scored row in the Workbench. "
+                "Those scores ignore alarm delays, evaluated here.",
             )
 
         def evaluate_online(session, delay):
@@ -359,8 +362,9 @@ def mount_online_tab(data_state, runs_state, detectors):
                 **event_options,
             )
         export.click(export_online, inputs=session_state, outputs=download, **event_options)
-        add.click(
+        add_event = add.click(
             add_online, inputs=[session_state, data_state, runs_state], outputs=[runs_state, status], **event_options
         )
         evaluate.click(evaluate_online, inputs=[session_state, deadline], outputs=evaluation, **event_options)
         deadline.input(lambda: "Deadline changed. Evaluate again to refresh the scores.", outputs=evaluation)
+        return SimpleNamespace(add_event=add_event)

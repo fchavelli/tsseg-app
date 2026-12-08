@@ -94,18 +94,23 @@ _TASKS = (ASSETS / "tasks.html").read_text(encoding="utf-8")
 
 _STEPS = [
     (
-        "Data",
-        "Load a motion-capture recording with its ground truth, generate a synthetic series with "
-        "recurring states, or upload a CSV.",
+        "Pick a series",
+        "A motion-capture recording with its ground truth, a synthetic series with recurring states, or your CSV. "
+        "It stays on screen while you work.",
     ),
     (
-        "Segmentation",
-        "Pick a detector and tune its parameters. <i>Use GT</i> passes the true number of change points or states.",
+        "Run detectors",
+        "Pick a detector and tune it. <i>Use GT</i> passes the true number of change points or states; most "
+        "detectors can also find it themselves.",
     ),
-    ("Comparison", "Add runs to the comparison to see several detectors on the same series."),
     (
-        "Evaluation",
-        "Score every run against the truth, and split the State Matching Score into its four error types.",
+        "Compare the runs",
+        "Each run becomes a track under the series, on the same time axis. Click one to colour the series by it.",
+    ),
+    (
+        "Read the scores",
+        "Each run is scored against the truth as it ends; the State Matching Score also splits its errors into "
+        "four types.",
     ),
 ]
 
@@ -139,8 +144,8 @@ def home_body_html() -> str:
         + '<p class="ts-h2">From a series to a score</p></div>'
         + f'<div class="ts-steps">{steps}</div>'
         + '<div class="ts-online-intro"><b>Try streaming segmentation</b><p>The Online tab reveals samples in order, '
-        + 'with Play, Pause and Step. Compare estimated changes with alarm times, export the event log, and '
-        + 'evaluate detection deadlines on labelled data.</p></div>'
+        + "with Play, Pause and Step. Compare estimated changes with alarm times, export the event log, and "
+        + "evaluate detection deadlines on labelled data.</p></div>"
         + '<div class="ts-section"><span class="ts-kicker">Example</span>'
         + '<p class="ts-h2">What a run looks like</p></div>'
         + figure

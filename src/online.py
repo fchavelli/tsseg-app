@@ -64,7 +64,7 @@ class OnlineSession:
     @classmethod
     def create(cls, data, info, params, channel="all", normalization=RAW):
         if data is None:
-            raise ValueError("Load a series in the Data tab, or try the online example from Home.")
+            raise ValueError("Pick a series in the Workbench, or try the online example from Home.")
         if not info.is_online or not info.tags.get("fit_is_empty", False):
             raise ValueError("This detector does not support replay without a separate training series.")
         if normalization not in (RAW, CAUSAL):
@@ -147,7 +147,7 @@ class OnlineSession:
 
     def comparison_run(self) -> dict:
         if not self.complete or self.error:
-            raise ValueError("Finish the replay before adding it to Comparison.")
+            raise ValueError("Finish the replay before adding it to the Workbench runs.")
         return {
             "name": f"{self.info.display_name or self.info.name} · online",
             "params": {

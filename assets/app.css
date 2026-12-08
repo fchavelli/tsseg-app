@@ -298,3 +298,90 @@ footer { display: none !important; }
   .ts-tasks, .ts-cite { grid-template-columns: minmax(0, 1fr); }
   .ts-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ------------------------------------------------------------- workbench: rail of controls, canvas, runs */
+.ts-wb { align-items: flex-start !important; gap: 1.25rem !important; flex-wrap: nowrap !important; }
+.ts-rail {
+  flex: 0 0 360px !important; width: 360px; align-self: flex-start; position: sticky; top: 0.75rem;
+  max-height: calc(100vh - 1.5rem); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin;
+  gap: 0.55rem !important; padding: 0 0.4rem 0 0.1rem;
+}
+.ts-main { min-width: 0 !important; gap: 0.65rem !important; }
+.ts-rail-step { display: flex; align-items: center; gap: 0.5rem; margin: 0.45rem 0 0 0.15rem; }
+.ts-rail-step:first-child { margin-top: 0; }
+.ts-rail-step i {
+  display: inline-flex; align-items: center; justify-content: center; width: 1.4rem; height: 1.4rem; border-radius: 50%;
+  background: var(--ts-primary-bg); color: var(--ts-primary); font: normal 750 0.76rem/1 var(--ts-font);
+}
+.ts-rail-step b { color: var(--ts-ink); font: 750 1rem/1.2 var(--ts-font); }
+.ts-rail-step span { margin-left: auto; color: var(--ts-muted); font-size: 0.82rem; }
+.ts-rail-card { border: 1px solid var(--ts-line) !important; border-radius: 14px !important; background: var(--ts-card) !important; }
+.ts-rail-card > .styler { gap: 0 !important; }
+.ts-rail-msg p { margin: 0 !important; color: var(--ts-muted); font-size: 0.85rem; line-height: 1.45; }
+.ts-rail-msg:has(p:empty), .ts-rail-msg:empty { display: none; }
+.ts-param-group p { margin: 0.4rem 0 0 !important; color: var(--ts-ink); font-size: 0.86rem; }
+.ts-params { gap: 0.55rem !important; }
+.ts-params .detector-meta { padding: 0.2rem 0.15rem 0; }
+.ts-gt-row { align-items: flex-end !important; background: var(--ts-card) !important; }
+.ts-gt-row > * { background: var(--ts-card) !important; }
+.ts-gt-row button { flex: 0 0 auto !important; margin: 0 0.65rem 0.75rem 0 !important; }
+.ts-run-bar {
+  position: sticky; bottom: 0; z-index: 5; gap: 0.4rem !important; padding: 0.7rem 0 0.35rem;
+  background: linear-gradient(to bottom, transparent, var(--body-background-fill) 0.7rem);
+}
+.ts-canvas-bar { align-items: flex-end !important; gap: 0.9rem !important; flex-wrap: nowrap !important; }
+.ts-canvas-bar > .ts-html { flex: 1 1 auto; min-width: 0; }
+.ts-canvas-title { display: flex; flex-direction: column; gap: 0.2rem; padding: 0 0.15rem 0.35rem; }
+.ts-canvas-title b { color: var(--ts-ink); font: 750 1.15rem/1.3 var(--ts-font); letter-spacing: -0.015em; }
+.ts-canvas-title span { color: var(--ts-muted); font-size: 0.9rem; }
+.ts-band { flex: 0 0 240px !important; }
+.ts-canvas { border-radius: 16px !important; overflow: hidden; }
+.ts-runs-bar { align-items: center !important; gap: 0.5rem !important; margin-top: 0.5rem; flex-wrap: wrap !important; }
+.ts-runs-bar > .ts-html { flex: 1 1 18rem; min-width: 0; }
+.ts-runs-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.3rem 0.6rem; padding-left: 0.15rem; }
+.ts-runs-head b { color: var(--ts-ink); font: 750 1.05rem/1.3 var(--ts-font); }
+.ts-runs-head i {
+  padding: 0.05rem 0.5rem; border-radius: 999px; background: var(--ts-primary-bg); color: var(--ts-primary);
+  font: normal 700 0.78rem/1.5 var(--ts-font);
+}
+.ts-runs-head span { color: var(--ts-muted); font-size: 0.88rem; }
+.ts-runs-table tbody tr { cursor: pointer; }
+.ts-fold { border-radius: 14px !important; }
+.ts-fold-lead p { margin: 0 0 0.3rem !important; color: var(--ts-muted); font-size: 0.88rem; }
+@media (max-width: 900px) {
+  .ts-wb { flex-wrap: wrap !important; }
+  .ts-rail { position: static; flex: 1 1 100% !important; width: auto; max-height: none; overflow: visible; }
+  .ts-run-bar { position: static; }
+  .ts-canvas-bar { flex-wrap: wrap !important; }
+}
+/* segmented control: the source and the task */
+.ts-seg { padding: 0.6rem 0.65rem 0.25rem !important; }
+.ts-seg > .wrap {
+  display: grid !important; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px !important;
+  padding: 3px !important; border: 1px solid var(--ts-line); border-radius: 11px; background: var(--ts-surface);
+}
+.ts-seg > .wrap > label {
+  justify-content: center !important; min-width: 0; margin: 0 !important; padding: 0.42rem 0.4rem !important;
+  border: 0 !important; border-radius: 8px !important; background: transparent !important; box-shadow: none !important;
+  color: var(--ts-muted) !important; font: 600 0.88rem/1.2 var(--ts-font) !important; cursor: pointer;
+}
+.ts-seg > .wrap > label:hover { color: var(--ts-ink) !important; }
+.ts-seg > .wrap > label.selected {
+  background: var(--ts-card) !important; color: var(--ts-ink) !important;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 12%), 0 0 0 1px var(--ts-line) !important;
+}
+.dark .ts-seg > .wrap > label.selected { background: #232b36 !important; }
+.ts-seg > .wrap > label > input { display: none !important; }
+.ts-seg > .wrap > label > span { margin: 0 !important; }
+/* the menu above the canvas: no card around it */
+.ts-band, .ts-band > .container { padding: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; overflow: visible !important; }
+.ts-band [data-testid="block-info"] { background: transparent !important; padding: 0 !important; }
+.ts-band [data-testid="block-info"] { margin-bottom: 0.3rem; color: var(--ts-muted); font-size: 0.8rem; font-weight: 600; }
+.ts-band .wrap { border: 1px solid var(--ts-line) !important; border-radius: 10px !important; background: var(--ts-card) !important; }
+.ts-param-card .ts-param-group { padding: 0.55rem 0.75rem 0 !important; background: var(--ts-card) !important; }
+/* Gradio paints the gaps of a form in the border colour: keep them white where nothing separates */
+.ts-canvas-bar > .form, .ts-runs-bar > .form { background: transparent !important; border: 0 !important; box-shadow: none !important; }
+.ts-rail-card .ts-seg, .ts-gt-row, .ts-gt-row .form { background: var(--ts-card) !important; }
+.ts-gt-row button { border: 1px solid var(--ts-line) !important; border-radius: 9px !important; }
+.ts-runs-table td, .ts-runs-table th { white-space: nowrap; }
+@media (max-width: 900px) { .ts-main { order: -1; } }

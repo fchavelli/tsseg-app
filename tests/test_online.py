@@ -114,7 +114,7 @@ def test_channel_selection_and_capability_checks():
 def test_parameters_are_validated_without_silent_clamping(data):
     with pytest.raises(ValueError, match="sigma"):
         OnlineSession.create(data, info_for(FOCuSDetector), {"sigma": -1})
-    with pytest.raises(ValueError, match="Load a series"):
+    with pytest.raises(ValueError, match="Pick a series"):
         OnlineSession.create(None, info_for(FOCuSDetector), {})
 
 

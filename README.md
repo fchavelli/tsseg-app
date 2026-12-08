@@ -26,10 +26,11 @@ An interactive web application for **Time Series Segmentation**, powered by [tss
 - **30+ segmentation algorithms** - Change Point Detection & State Detection
 - **Upload your own data** - CSV with optional ground truth labels
 - **Built-in datasets** - MoCap (CMU 86) and reproducible synthetic series with recurring states
+- **One workbench** - the series stays on screen while you pick it, run detectors and compare them
 - **Dynamic parameter tuning** - interactive sliders, dropdowns, and text inputs
-- **Multi-algorithm comparison** - side-by-side visual comparison
+- **Multi-algorithm comparison** - one segmentation track per run under the series, on the same time axis
 - **Online segmentation** - causal replay with Play/Pause/Step, alarm timing, event export and F1 under a deadline
-- **Standard metrics** - F1, Covering, ARI, NMI, SMS, and an SMS error-type breakdown
+- **Standard metrics** - F1, Covering, ARI, NMI, SMS, and an SMS error-type breakdown, computed as each run ends
 - **Export results** - download predictions and scores as CSV
 - **Taxonomy** - the interactive map of the detectors from the [documentation](https://fchavelli.github.io/tsseg/taxonomy.html): search procedure × homogeneity criterion
 - **Same look as the documentation** - palette, type, light and dark modes of [fchavelli.github.io/tsseg](https://fchavelli.github.io/tsseg/)
@@ -68,11 +69,13 @@ tsseg-app/
 │   ├── online.py           # Per-session streaming replay and causal normalization
 │   ├── online_ui.py        # Online controls, alarm log, export and deadline evaluation
 │   ├── params.py           # Dynamic parameter rendering
-│   ├── plotting.py         # Plotly visualization
+│   ├── plotting.py         # Plotly visualization (the workbench canvas and its tracks)
+│   ├── scoring.py          # Scores of the workbench runs against the ground truth
 │   ├── style.py            # Gradio theme, CSS and head script (look of the documentation)
 │   ├── taxonomy.py         # Taxonomy of the documentation (placement, names, complexity)
 │   ├── taxonomy_spec.json  # Copy of docs/_ext/tsseg_taxonomy.py (scripts/sync_taxonomy.py)
 │   ├── utils.py            # Helpers (state conversion, z-norm, etc.)
+│   ├── workbench_ui.py     # Workbench tab: series and detector rail, canvas, runs table
 │   └── config/             # YAML configs with tunable parameter ranges
 │       ├── pelt.yaml
 │       ├── binseg.yaml
@@ -89,21 +92,28 @@ tsseg-app/
 
 | Tab | Description |
 |-----|-------------|
-| **Data** | Load synthetic, MoCap, or upload CSV data |
-| **Segmentation** | Choose algorithm, tune parameters, run detection |
+| **Workbench** | Pick a series (MoCap, synthetic or CSV), choose and tune a detector, run it; every run becomes a track under the series and a scored row in the runs table, with the score chart and the SMS error decomposition below |
 | **Online** | Replay arriving samples, inspect estimated changes and alarm times, export events and score detection deadlines |
-| **Comparison** | Compare multiple algorithm runs side by side |
-| **Evaluation** | Compute F1, ARI, SMS, etc. when ground truth is available; inspect SMS delay, transition, isolation and missing errors |
 | **Taxonomy** | The interactive grid of the documentation: every detector by search procedure and homogeneity criterion, with filters, search and a card per method |
 | **About** | Detectors of the demo with their place in the taxonomy, time complexity, licence and source; metrics and datasets |
 
-Detectors carry the names of the documentation (PELT, GGS, Gaussian HMM, …). In the CPD algorithm menu, state detectors carry a compact **[SD]** badge. Their state labels can still be evaluated with SD metrics after a run.
+The Workbench keeps the series in view. A rail on the left holds the controls: **1 · Series**, then **2 · Detector**
+with its parameters and the **Run** button; the rail scrolls on its own, so a long parameter list never pushes the
+series off screen. The sample dataset is loaded on arrival; changing a control of the rail updates the series at
+once (the runs of the previous series are cleared). On the right, the canvas shows the series, coloured by the
+ground truth or by any run (menu above the canvas, or click a row of the runs table), and one thin track per run
+under it: states in the colours of the ground truth, change point predictions in two greys with ink ticks, the
+true change points dotted across all tracks. The runs table scores every run with the selected change point
+metrics, and the runs with states with the selected state metrics; **Export CSV** saves it with the full
+parameters and change points.
+
+Detectors carry the names of the documentation (PELT, GGS, Gaussian HMM, …). In the change point menu, state detectors carry a compact **[SD]** badge. Their state labels are still scored with the state metrics after a run.
 
 Synthetic data uses a minimum segment length, distinct channel profiles and a reproducible seed. Level matching at boundaries is optional and off by default because it can hide genuine level changes. Gaussian-process patterns are sampled on a bounded knot grid and interpolated, so the full 10,000-point range stays practical.
 
 ## Online segmentation
 
-Choose **Try online detection** on Home for a reproducible mean-shift example, or load any series in Data and open
+Choose **Try online detection** on Home for a reproducible mean-shift example, or pick any series in the Workbench and open
 **Online**. This is a streaming replay of a finite series. It uses the real `update` API of tsseg; each detector
 receives consecutive blocks without access to future samples. The tab discovers installed detectors tagged
 `capability:online`, including BOCD online, ChangeFinder online, ClaSS, FLOSS and FOCuS. Univariate detectors
@@ -112,8 +122,8 @@ require one selected channel; multivariate detectors also offer all channels.
 The interface separates detector configuration from playback. **Play** starts or resumes, **Pause** preserves
 state, **Step** ingests one block, and **Reset** creates a fresh replay. Points per update and the update interval
 control playback speed; event positions and detection times remain invariant to chunking. Changing the detector,
-channel, normalization or parameters resets the replay. Loading a new series also clears previous comparison and
-evaluation results. Detector state is private to each browser session.
+channel, normalization or parameters resets the replay. Loading a new series also clears the runs of the
+Workbench. Detector state is private to each browser session.
 
 Batch segmentation uses full-series z-normalization. Online replay defaults to raw values and optionally uses an
 expanding z-score calculated independently for each channel, including the current sample. Neither mode uses
@@ -132,7 +142,7 @@ true change when its detection time falls in `[change, min(change + D, next_chan
 are false alarms. The report includes precision, recall, mean/median detection delay, false alarms per 10,000
 observed samples, and localization error. Detection delay uses the true change; the event log's latency uses the
 estimated location. Delay and localization are undefined when no alarms match. Completed replays can also be added
-to Comparison for ordinary boundary metrics; those metrics do not measure alarm delay.
+to the Workbench runs for ordinary boundary metrics; those metrics do not measure alarm delay.
 
 Online support requires the current **tsseg main branch** (already specified by `requirements.txt` and
 `pyproject.toml`), including `BaseOnlineSegmenter` and `OnlineF1Score`. To refresh an older installation, run
