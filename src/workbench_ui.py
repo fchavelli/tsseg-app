@@ -59,8 +59,10 @@ TASK_LABELS = {
 MAX_EXECUTION_TIME = 300  # seconds
 MAX_RUNS = 20
 SOURCES = ["Sample dataset", "Synthetic", "Upload CSV"]
-SD_MENU_INFO = "[SD] = state detector; its change points are its changes of state"
-STATES_MENU_INFO = "Each point gets a state; a state can come back later in the series"
+SD_TAG_TITLE = (
+    "State detector: each point gets a state, and a state can come back later. "
+    "Its change points, marked [SD] in the change point menu, are its changes of state."
+)
 
 # Parameters giving the number of change points, states or segments: first in
 # the list, with a "Use GT" button that fills them from the ground truth.
@@ -114,10 +116,12 @@ def detector_meta_html(info: DetectorInfo) -> str:
 
     cls_name = info.cls.__name__
     is_sd = info.detector_type == "state_detection"
-    parts = [
-        f"<b>{escape(info.display_name or info.name)}</b>",
-        '<span class="ts-tag is-sd">States</span>' if is_sd else '<span class="ts-tag is-cpd">Change points</span>',
-    ]
+    task_tag = (
+        f'<span class="ts-tag is-sd" title="{escape(SD_TAG_TITLE)}">States</span>'
+        if is_sd
+        else '<span class="ts-tag is-cpd">Change points</span>'
+    )
+    parts = [f"<b>{escape(info.display_name or info.name)}</b>", task_tag]
     place = taxonomy.placement(cls_name)
     if place:
         parts.append(
@@ -133,6 +137,11 @@ def detector_meta_html(info: DetectorInfo) -> str:
     if m:
         parts.append(f'<a href="{taxonomy.doc_url(m["page"])}" target="_blank" rel="noopener">Docs ↗</a>')
     return f'<div class="ts-meta">{"".join(parts)}</div>'
+
+
+def run_button_label(info: DetectorInfo | None) -> str:
+    """Label of the Run button: it names the detector it runs."""
+    return f"Run {info.display_name or info.name}  ▶" if info is not None else "Run  ▶"
 
 
 def run_detector(detector_info: DetectorInfo, params: dict[str, Any], signal: np.ndarray) -> Any:
@@ -337,7 +346,7 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                             value=0,
                             step=1,
                             label="MoCap trial",
-                            info="9 labelled recordings of CMU MoCap subject 86 (4 channels)",
+                            info="CMU MoCap subject 86, 4 channels",
                         )
                     with gr.Column(visible=False) as synth_controls:
                         synth_length = gr.Slider(200, 10000, value=1000, step=50, label="Length")
@@ -388,7 +397,7 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                     series_msg = gr.Markdown("", elem_classes="ts-rail-msg")
 
                 gr.HTML(
-                    '<div class="ts-rail-step"><i>2</i><b>Detector</b><span>Pick one, tune it, run it</span></div>',
+                    '<div class="ts-rail-step"><i>2</i><b>Detector</b><span>Pick one and run it</span></div>',
                     apply_default_css=False,
                     elem_classes="ts-html",
                 )
@@ -405,9 +414,19 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                         choices=first,
                         value=first[0][1] if first else None,
                         label="Detector",
-                        info=SD_MENU_INFO,
+                        show_label=False,
                         interactive=True,
                     )
+                # Outside the parameters, right under the menu: the button is on screen
+                # as soon as a detector is picked, and stays at the top of the rail
+                # while the parameters scroll under it.
+                with gr.Column(elem_classes="ts-run-bar"):
+                    run_btn = gr.Button(
+                        run_button_label(detectors.get(first[0][1]) if first else None),
+                        variant="primary",
+                        elem_classes="run-btn",
+                    )
+                    feedback = gr.Markdown("", elem_classes="ts-rail-msg")
                 params_area = gr.Column(elem_classes="ts-params")
 
             # ------------------------------------------------------------ canvas
@@ -607,13 +626,14 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
         # ------------------------------------------------------------ detector
         def update_detectors(task_label):
             choices = detector_choices(task_label)
-            return gr.update(
-                choices=choices,
-                value=choices[0][1] if choices else None,
-                info=SD_MENU_INFO if task_label == "Change Point Detection" else STATES_MENU_INFO,
-            )
+            return gr.update(choices=choices, value=choices[0][1] if choices else None)
 
         task_selector.input(update_detectors, inputs=[task_selector], outputs=[detector_dropdown])
+        detector_dropdown.change(
+            lambda name: (run_button_label(detectors.get(name)), ""),
+            inputs=[detector_dropdown],
+            outputs=[run_btn, feedback],
+        )
 
         with params_area:
 
@@ -624,6 +644,11 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                     return
                 info = detectors[detector_name]
                 gr.HTML(detector_meta_html(info), apply_default_css=False, elem_classes=["detector-meta", "ts-html"])
+                gr.HTML(
+                    '<div class="ts-rail-step"><i>3</i><b>Parameters</b><span>Defaults fit this series</span></div>',
+                    apply_default_css=False,
+                    elem_classes="ts-html",
+                )
 
                 param_infos = get_param_info(info.cls, data_ctx=data_ctx)
                 param_infos = [p for p in param_infos if p["name"] in GT_PARAM_NAMES] + [
@@ -693,10 +718,6 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                                 **common,
                             )
 
-                with gr.Column(elem_classes="ts-run-bar"):
-                    run_btn = gr.Button("Run  ▶", variant="primary", elem_classes="run-btn", key=f"run_{detector_name}")
-                    feedback = gr.Markdown("", key=f"fb_{detector_name}", elem_classes="ts-rail-msg")
-
                 def run_segmentation(data, ctx, runs, *values):
                     runs = list(runs or [])
                     if data is None:
@@ -740,13 +761,19 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                         msg += "  \nAdjusted: " + "; ".join(warnings)
                     return msg, runs + [run]
 
-                run_btn.click(
-                    run_segmentation,
+                # The button sits outside this render: its listener is replaced at each
+                # render. Enter in a number or text field runs the detector too.
+                run = dict(
+                    fn=run_segmentation,
                     inputs=[data_state, data_ctx_state, runs_state] + list(components.values()),
                     outputs=[feedback, runs_state],
                     concurrency_limit=1,
                     concurrency_id="batch-run",
-                ).then(**after)
+                )
+                run_btn.click(**run).then(**after)
+                for component in components.values():
+                    if isinstance(component, (gr.Number, gr.Textbox)):
+                        component.submit(**run).then(**after)
 
     def load_sample(trial_index: int = 0):
         data = load_mocap_dataset(trial=trial_index)

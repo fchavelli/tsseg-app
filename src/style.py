@@ -219,6 +219,38 @@ _HEAD_SCRIPT = r"""
     },
     true,
   );
+  // The rails of the Workbench and Online tabs stay on screen while the page
+  // scrolls: each one ends at the bottom of the window, wherever its top is, so
+  // its last controls can always be scrolled to. Not inside a frame: the
+  // Hugging Face page sizes its frame to the content and scrolls itself.
+  let fitQueued = false;
+  function fitRails() {
+    fitQueued = false;
+    if (window.self !== window.top) return;
+    for (const rail of document.querySelectorAll(".ts-rail")) {
+      if (!rail.offsetParent) continue;
+      const top = Math.max(rail.getBoundingClientRect().top, 12);
+      const room = Math.max(window.innerHeight - top - 12, 320) + "px";
+      if (rail.style.getPropertyValue("--ts-rail-max") !== room) rail.style.setProperty("--ts-rail-max", room);
+    }
+  }
+  function queueFit() {
+    if (fitQueued) return;
+    fitQueued = true;
+    requestAnimationFrame(fitRails);
+  }
+  window.addEventListener("scroll", queueFit, { passive: true });
+  window.addEventListener("resize", queueFit);
+  // Only scrolling moves a rail. A tab mounts or shows its rail after the
+  // click that selects it: fit again once it is laid out.
+  document.addEventListener(
+    "click",
+    () => {
+      setTimeout(queueFit, 50);
+      setTimeout(queueFit, 400);
+    },
+    true,
+  );
 })();
 """
 
