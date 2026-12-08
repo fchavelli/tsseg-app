@@ -154,7 +154,7 @@ class TestAlgorithms:
         update_detectors = next(
             item.fn for item in ui.fns.values() if item.fn and item.fn.__name__ == "update_detectors"
         )
-        assert update_detectors("State Detection")["info"] is None
+        assert "[SD]" not in update_detectors("State Detection")["info"]
         assert "[SD]" in update_detectors("Change Point Detection")["info"]
 
     def test_source_discovery_includes_lazy_exports(self):
@@ -354,28 +354,47 @@ class TestMetrics:
             score = StateMatchingScore().compute(truth, pred)["score"]
             assert sum(row["SMS loss"] for row in rows) == pytest.approx(1 - score, abs=1e-12)
 
-    def test_sd_run_from_cpd_menu_can_be_evaluated_as_sd(self):
-        from app import create_app
+    def test_sd_run_from_cpd_menu_is_scored_as_sd(self):
         from src.data import TimeSeriesData
+        from src.scoring import score_runs
 
-        ui = create_app()
-        evaluate = next(item.fn for item in ui.fns.values() if item.fn and item.fn.__name__ == "evaluate_runs")
         truth = np.array([0] * 50 + [1] * 50)
         data = TimeSeriesData(signal=np.ones((100, 2)), ground_truth=truth)
-        # Older sessions recorded the selected CPD task even for an SD detector.
+        # A state detector picked in the change point menu keeps its states.
         run = {
             "name": "GaussianHMM",
             "task": "change_point_detection",
             "pred_states": [0] * 55 + [1] * 45,
             "pred_cps": [55],
         }
-        _, scores, _, breakdown, chart = evaluate(data, [run], "State Detection", [], ["State Matching Score"], 5)
+        table, scores, breakdown = score_runs(data, [run], ["Covering"], ["State Matching Score"], 5)
         assert scores["State Matching Score"].iloc[0] < 1
+        assert table["SMS"].iloc[0] == scores["State Matching Score"].iloc[0]
         assert breakdown["Points"].sum() == 5
-        assert chart is not None
-        assert sum(float(y) for trace in chart.data for y in trace.y) == pytest.approx(
-            1 - scores["State Matching Score"].iloc[0]
-        )
+        assert breakdown["SMS loss"].sum() == pytest.approx(1 - scores["State Matching Score"].iloc[0], abs=1e-3)
+
+    def test_scores_cover_every_run_and_skip_what_does_not_apply(self):
+        from src.data import TimeSeriesData
+        from src.scoring import INFO_COLUMNS, score_runs
+
+        truth = np.array([0] * 40 + [1] * 30 + [0] * 30)
+        data = TimeSeriesData(signal=np.zeros((100, 1)), ground_truth=truth)
+        runs = [
+            # online alarms can repeat a position and arrive out of order
+            {"name": "FOCuS · online", "pred_states": None, "pred_cps": [70, 40, 40], "elapsed": None},
+            {"name": "HMM", "pred_states": truth.tolist(), "pred_cps": [40, 70], "elapsed": 0.5},
+        ]
+        table, scores, sms = score_runs(data, runs, ["F1 Score", "Covering"], ["Adjusted Rand Index"], 2)
+        assert list(table.columns) == INFO_COLUMNS + ["F1", "Covering", "ARI"]
+        assert table["CPs"].tolist() == [2, 2]
+        assert table["Covering"].tolist() == [1.0, 1.0]
+        assert table["ARI"].isna().tolist() == [True, False]
+        assert scores["Algorithm"].tolist() == ["1. FOCuS · online", "2. HMM"]
+        assert sms is None
+
+        unlabelled = TimeSeriesData(signal=np.zeros((100, 1)))
+        table, scores, sms = score_runs(unlabelled, runs)
+        assert list(table.columns) == INFO_COLUMNS and scores is None and sms is None
 
     def test_compute_cpd_metrics(self):
         from src.metrics import compute_metrics
@@ -395,36 +414,48 @@ class TestMetrics:
 
 
 class TestPlotting:
-    def test_signal_figure(self):
-        from src.plotting import make_signal_figure
+    def _tracks(self):
+        truth = np.array([0] * 100 + [1] * 100 + [0] * 100)
+        return truth, [
+            {"label": "Ground truth", "states": truth, "cps": [100, 200]},
+            {"label": "1. PELT", "states": None, "cps": [120, 250]},
+            {"label": "2. HMM", "states": np.array([0] * 90 + [1] * 120 + [0] * 90), "cps": [90, 210]},
+        ]
 
-        signal = np.random.randn(100, 2)
-        fig = make_signal_figure(signal)
-        assert fig is not None
+    def test_bare_series(self):
+        from src.plotting import make_workbench_figure
 
-    def test_annotation_figure(self):
-        from src.plotting import build_segment_color_map, make_annotation_figure
+        fig = make_workbench_figure(np.random.default_rng(0).normal(size=(100, 2)))
+        assert [trace.type for trace in fig.data] == ["scatter", "scatter"]
 
-        signal = np.random.randn(100, 1)
-        states = np.array([0] * 50 + [1] * 50)
-        cps = [50]
-        color_map = build_segment_color_map(2, 1)
-        fig = make_annotation_figure(signal, cps, states, "Test", color_map)
-        assert fig is not None
-
-    def test_comparison_titles_sit_above_their_rows(self):
-        from src.plotting import build_segment_color_map, make_comparison_figure, make_multi_comparison_figure
+    def test_tracks_share_the_time_axis_under_the_series(self):
+        from src.plotting import make_workbench_figure
 
         signal = np.random.default_rng(0).normal(size=(300, 2))
-        truth = np.array([0] * 100 + [1] * 100 + [0] * 100)
-        fig = make_comparison_figure(
-            signal, truth, [100, 200], None, [120], build_segment_color_map(2, 2), task="change_point_detection"
-        )
-        titles = [a for a in fig.layout.annotations if a.xref == "paper"]
-        assert [t.text.split("</b>")[0] for t in titles] == ["<b>Ground truth", "<b>Prediction"]
-        assert titles[0].y > titles[1].y
-        # state letters are drawn on the bands of the truth
-        assert {a.text for a in fig.layout.annotations if a.xref != "paper"} == {"<b>A</b>", "<b>B</b>"}
-        runs = [{"name": "1. PELT", "pred_states": None, "pred_cps": [150], "task": "change_point_detection"}]
-        multi = make_multi_comparison_figure(signal, runs, truth, [100, 200])
-        assert len([a for a in multi.layout.annotations if a.xref == "paper"]) == 2
+        truth, tracks = self._tracks()
+        fig = make_workbench_figure(signal, tracks, highlight=0, truth_cps=[100, 200])
+        heat = next(trace for trace in fig.data if trace.type == "heatmap")
+        # one row per track, one column per piece between consecutive boundaries of any track
+        assert heat.z.shape == (3, 7)
+        assert list(heat.x) == [-0.5, 89.5, 99.5, 119.5, 199.5, 209.5, 249.5, 299.5]
+        assert (heat.xaxis, heat.yaxis) == ("x2", "y2") and fig.layout.xaxis.matches == "x2"
+        # the change point prediction is grey with ink ticks; the state tracks use the state colours
+        assert heat.z[1].min() >= 10 and heat.z[0].max() < 10
+        ticks = next(trace for trace in fig.data if trace.type == "scatter" and trace.yaxis == "y2")
+        assert [x for x in ticks.x if x is not None] == [119.5, 119.5, 249.5, 249.5]
+        labels = fig.layout.yaxis2.ticktext
+        assert "<b" in labels[0] and "<b" not in labels[1]
+        # the ground truth colours the series: its letters sit on the bands
+        assert {a.text for a in fig.layout.annotations if a.yref == "y domain"} == {"<b>A</b>", "<b>B</b>"}
+
+    def test_highlighting_a_run_colours_the_series(self):
+        from src.plotting import make_workbench_figure
+
+        signal = np.zeros((300, 1))
+        _, tracks = self._tracks()
+        cpd = make_workbench_figure(signal, tracks, highlight=1, truth_cps=[100, 200])
+        strokes = [s for s in cpd.layout.shapes if s.type == "line" and s.yref == "y domain"]
+        assert sorted({s.x0 for s in strokes}) == [99.5, 119.5, 199.5, 249.5]
+        assert "<b" in cpd.layout.yaxis2.ticktext[1]
+        bare = make_workbench_figure(signal, tracks, highlight=None)
+        assert not [s for s in bare.layout.shapes if s.yref == "y domain"]

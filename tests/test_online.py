@@ -12,8 +12,15 @@ from tsseg.algorithms.base_online import BaseOnlineSegmenter, make_events  # noq
 
 from src.algorithms import DetectorInfo, get_all_detectors  # noqa: E402
 from src.data import TimeSeriesData  # noqa: E402
-from src.online import CAUSAL, RAW, CausalNormalizer, OnlineSession  # noqa: E402
-from src.plotting import make_online_figure  # noqa: E402
+from src.online import (  # noqa: E402
+    CAUSAL,
+    RAW,
+    CausalNormalizer,
+    OnlineSession,
+    evaluation_payload,
+    series_payload,
+    stream_payload,
+)
 
 
 def info_for(cls):
@@ -47,21 +54,22 @@ class RecordingDetector(BaseOnlineSegmenter):
 
 
 @pytest.mark.parametrize("normalization", [RAW, CAUSAL])
-def test_replay_is_invariant_to_chunks_and_pause(data, normalization):
+def test_replay_is_invariant_to_chunks(data, normalization):
     logs = []
     for size in [1, 17, 250]:
         session = OnlineSession.create(data, info_for(FOCuSDetector), {}, normalization=normalization)
-        session.running = True
         session.advance(size)
-        session.running = False  # pause: no reset or data ingestion
         assert session.cursor == size
-        session.running = True
         while not session.complete:
             session.advance(size)
-        assert not session.running
         assert session.detector.n_seen_ == data.length
         assert len(session.events) >= 2
         logs.append(session.events.copy())
+    # the app ingests the stream in time slices: same alarms, same detection times
+    sliced = OnlineSession.create(data, info_for(FOCuSDetector), {}, normalization=normalization)
+    while not sliced.complete:
+        sliced.advance_for(0.0, block_size=40)  # one block per call
+    logs.append(sliced.events.copy())
     for log in logs[1:]:
         np.testing.assert_array_equal(log, logs[0])
 
@@ -100,9 +108,14 @@ def test_sessions_and_reset_do_not_share_detector_state(data):
     assert first.cursor == 200
 
 
+class UnivariateRecorder(RecordingDetector):
+    _tags = {"capability:univariate": True, "capability:multivariate": False}
+
+
 def test_channel_selection_and_capability_checks():
+    # FOCuS takes several channels since tsseg 0.5.1 (MD-FOCuS): a test detector stays univariate
     data = TimeSeriesData(np.arange(60, dtype=float).reshape(20, 3))
-    info = info_for(FOCuSDetector)
+    info = info_for(UnivariateRecorder)
     with pytest.raises(ValueError, match="univariate"):
         OnlineSession.create(data, info, {})
     session = OnlineSession.create(data, info, {}, channel="2")
@@ -114,7 +127,7 @@ def test_channel_selection_and_capability_checks():
 def test_parameters_are_validated_without_silent_clamping(data):
     with pytest.raises(ValueError, match="sigma"):
         OnlineSession.create(data, info_for(FOCuSDetector), {"sigma": -1})
-    with pytest.raises(ValueError, match="Load a series"):
+    with pytest.raises(ValueError, match="Pick a series"):
         OnlineSession.create(None, info_for(FOCuSDetector), {})
 
 
@@ -124,10 +137,9 @@ def test_failed_update_stops_playback_and_requires_reset(data):
             raise ValueError("bad update")
 
     session = OnlineSession.create(data, info_for(Broken), {})
-    session.running = True
     with pytest.raises(ValueError, match="bad update"):
-        session.advance(10)
-    assert not session.running and session.error
+        session.advance_for(1.0)
+    assert session.error and session.cursor == 0
     with pytest.raises(ValueError, match="Reset"):
         session.advance(10)
 
@@ -147,16 +159,69 @@ def test_evaluation_uses_alarm_time_and_keeps_localization_separate(data):
     assert session.comparison_run()["online_events"][0]["detection_time"] == 105
 
 
-def test_plot_contains_only_observed_signal_and_events(data):
+def test_player_series_is_compact_and_envelopes_long_series(data):
+    payload = series_payload(data, "all")
+    assert payload["n"] == 300 and payload["step"] == 1 and payload["hi"] is None
+    assert payload["truth"] == [100, 200]
+    np.testing.assert_allclose(payload["lo"][0], data.signal[:, 0], atol=1e-3)
+    assert series_payload(None) is None
+
+    rng = np.random.default_rng(0)
+    long = TimeSeriesData(rng.normal(size=(20_003, 2)), name="Long")
+    payload = series_payload(long, "1")
+    step = payload["step"]
+    assert step > 1 and payload["channels"] == ["Channel 1"] and payload["truth"] is None
+    lo, hi = np.array(payload["lo"][0]), np.array(payload["hi"][0])
+    assert len(lo) == len(hi) == -(-long.length // step)
+    # each bucket holds the minimum and maximum of its points (rounded for JSON)
+    first = long.signal[:step, 1]
+    assert lo[0] == pytest.approx(first.min(), abs=1e-3) and hi[0] == pytest.approx(first.max(), abs=1e-3)
+    assert (lo <= hi).all()
+
+
+def test_player_stream_reports_alarms_and_scores(data):
+    idle = stream_payload(None, "t0", "idle", title="FOCuS")
+    assert idle["events"] == [] and idle["frontier"] == 0 and idle["title"] == "FOCuS"
     session = OnlineSession.create(data, info_for(FOCuSDetector), {})
-    session.advance(117)
-    figure = make_online_figure(session.signal[: session.cursor], session.events, [100])
-    for trace in figure.data:
-        assert all(x < session.cursor for x in trace.x if x is not None)
-    assert max(figure.data[0].x) == 116
-    assert any(trace.name == "Alarm time" for trace in figure.data)
-    empty = make_online_figure(data.signal[:0], make_events([], []))
-    assert len(empty.data[0].x) == 0
+    session.advance(150)
+    payload = stream_payload(session, "t1", "computing")
+    assert payload["frontier"] == 150 and payload["token"] == "t1"
+    assert all(p <= d < 150 for p, d, _ in payload["events"])
+    session.advance(1000)
+    session.detector.events_ = make_events([98, 199], [105, 230], [2.0, np.nan])
+    payload = stream_payload(session, "t1", "done", evaluation=evaluation_payload(session, 10))
+    assert payload["events"] == [[98, 105, 2.0], [199, 230, None]]
+    rows = {row["label"]: row["value"] for row in payload["evaluation"]["rows"]}
+    assert rows["F1@10"] == 0.5 and rows["Mean delay"] == 5
+    unlabelled = OnlineSession.create(TimeSeriesData(data.signal), info_for(FOCuSDetector), {})
+    unlabelled.advance(1000)
+    assert "no ground truth" in evaluation_payload(unlabelled, 10)["note"]
+
+
+def test_player_template_is_static_and_script_parses():
+    import shutil
+    import subprocess
+
+    from src.online_ui import PLAYER_HTML, PLAYER_JS
+
+    # gr.HTML fills ${...} and {{...}} from props: the player template must hold none
+    assert "${" not in PLAYER_HTML and "{{" not in PLAYER_HTML
+    for selector in ["tsp-play", "tsp-scrub", "tsp-rows-body", "tsp-kpis", "tsp-add", "tsp-deadline"]:
+        assert selector in PLAYER_HTML and selector in PLAYER_JS
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    body = "new Function('element', 'trigger', 'props', require('fs').readFileSync(0, 'utf8'))"
+    subprocess.run([node, "-e", body], input=PLAYER_JS, text=True, check=True)
+
+
+def test_rail_helpers_describe_the_stream(data):
+    from src.online_ui import channel_choices, describe, source_card_html
+
+    info = info_for(FOCuSDetector)
+    assert channel_choices(data, info) == ([("Channel 0", "0")], "0")
+    assert "3 true changes" not in source_card_html(data) and "2 true changes" in source_card_html(data)
+    assert describe(info, data, "0", CAUSAL)["subtitle"].endswith("channel 0 · causal z-score")
 
 
 def test_online_discovery_inherits_tags_and_stays_out_of_batch_menu():

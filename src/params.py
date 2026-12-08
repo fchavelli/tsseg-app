@@ -167,7 +167,11 @@ def get_param_info(
         ``nullable``, ``hidden``, ``adjusted``, ``adjust_reason``.
     """
     if _has_parameter_schema(cls):
-        result = _param_info_from_schema(cls, data_ctx)
+        try:
+            result = _param_info_from_schema(cls, data_ctx)
+        except Exception:  # a schema the UI hints cannot read: fall back to the signature
+            logger.warning("Parameter schema of %s unreadable; using its signature", cls.__name__)
+            result = _param_info_legacy(cls)
     else:
         result = _param_info_legacy(cls)
     return apply_param_overrides(cls.__name__, result)
