@@ -29,7 +29,7 @@ An interactive web application for **Time Series Segmentation**, powered by [tss
 - **One workbench** - the series stays on screen while you pick it, run detectors and compare them
 - **Dynamic parameter tuning** - interactive sliders, dropdowns, and text inputs
 - **Multi-algorithm comparison** - one segmentation track per run under the series, on the same time axis
-- **Online segmentation** - causal replay with Play/Pause/Step, alarm timing, event export and F1 under a deadline
+- **Online segmentation** - a causal replay you play like a video: alarms appear when the detector raises them, scored with F1 under a deadline
 - **Standard metrics** - F1, Covering, ARI, NMI, SMS, and an SMS error-type breakdown, computed as each run ends
 - **Export results** - download predictions and scores as CSV
 - **Taxonomy** - the interactive map of the detectors from the [documentation](https://fchavelli.github.io/tsseg/taxonomy.html): search procedure × homogeneity criterion
@@ -66,8 +66,8 @@ tsseg-app/
 │   ├── data.py             # Data loading (synthetic, MoCap, CSV)
 │   ├── home.py             # Top bar, Home tab and tab headings (HTML)
 │   ├── metrics.py          # Evaluation metrics wrapper
-│   ├── online.py           # Per-session streaming replay and causal normalization
-│   ├── online_ui.py        # Online controls, alarm log, export and deadline evaluation
+│   ├── online.py           # Per-session streaming replay, causal normalization, payloads of the player
+│   ├── online_ui.py        # Online tab: rail of controls and the player (assets/online_player.js)
 │   ├── params.py           # Dynamic parameter rendering
 │   ├── plotting.py         # Plotly visualization (the workbench canvas and its tracks)
 │   ├── scoring.py          # Scores of the workbench runs against the ground truth
@@ -93,7 +93,7 @@ tsseg-app/
 | Tab | Description |
 |-----|-------------|
 | **Workbench** | Pick a series (MoCap, synthetic or CSV), choose and tune a detector, run it; every run becomes a track under the series and a scored row in the runs table, with the score chart and the SMS error decomposition below |
-| **Online** | Replay arriving samples, inspect estimated changes and alarm times, export events and score detection deadlines |
+| **Online** | Play the series as a stream: watch alarms arrive, seek, compare estimated changes with alarm times, score detection deadlines |
 | **Taxonomy** | The interactive grid of the documentation: every detector by search procedure and homogeneity criterion, with filters, search and a card per method |
 | **About** | Detectors of the demo with their place in the taxonomy, time complexity, licence and source; metrics and datasets |
 
@@ -119,17 +119,23 @@ receives consecutive blocks without access to future samples. The tab discovers 
 `capability:online`, including BOCD online, ChangeFinder online, ClaSS, FLOSS and FOCuS. Univariate detectors
 require one selected channel; multivariate detectors also offer all channels.
 
-The interface separates detector configuration from playback. **Play** starts or resumes, **Pause** preserves
-state, **Step** ingests one block, and **Reset** creates a fresh replay. Points per update and the update interval
-control playback speed; event positions and detection times remain invariant to chunking. Changing the detector,
-channel, normalization or parameters resets the replay. Loading a new series also clears the runs of the
-Workbench. Detector state is private to each browser session.
+The layout follows the Workbench: a rail on the left holds the stream (the Workbench series, its channels and
+preprocessing) and the detector with its parameters; the player on the right shows the stream. **Play** starts the
+detector: the server feeds it the series block after block, as fast as it can, and sends each alarm with its
+detection time; any split of a stream into blocks emits the same events. The browser then plays the replay back at
+60 frames per second: the playhead reveals the samples and raises each alarm when the stream reaches its detection
+time. Pause, the seek bar (or a click on the plot), **Next alarm** and the speed (¼× to 4×; 1× plays any series in
+about 12 seconds) never call the server, so playback stays smooth. Keys: space plays or pauses, the arrows move by
+1 %, `n` jumps to the next alarm. Changing the series, channels, preprocessing, detector or a parameter starts a new
+replay. Loading a new series also clears the runs of the Workbench. Detector state is private to each browser
+session.
 
 Batch segmentation uses full-series z-normalization. Online replay defaults to raw values and optionally uses an
 expanding z-score calculated independently for each channel, including the current sample. Neither mode uses
-future data or ground truth. Expanding normalization can attenuate persistent changes. The plot shows only observed
-raw values, with estimated change locations and a separate alarm timeline. For display, it samples at most 3,000
-signal points and shows the latest 200 events; the table and CSV retain every event.
+future data or ground truth. Expanding normalization can attenuate persistent changes. The player draws only the
+samples the stream has reached, as raw values, with the estimated changes and an alarm lane (latency from the
+estimated change to the alarm). Series longer than 8,000 points reach the browser as min/max envelopes of a few
+points each. The alarm log lists the latest 300 alarms; its CSV export holds every alarm raised so far.
 
 The event log uses zero-based `position`, `detection_time`, `latency = detection_time - position`, and `score`
 (empty when the detector supplies no score). Score scales differ between detectors. Warm-up samples count as
@@ -137,12 +143,14 @@ stream samples. ClaSS and FLOSS default to a 10,000-sample warm-up/window; adjus
 `sliding_window_size` for shorter series. Reaching the end stops playback without calling batch finalization,
 so a detector still warming up may emit no events.
 
-After a labelled replay completes, **Online evaluation** uses `OnlineF1Score(max_delay=D)`. An alarm matches a
+When the playhead reaches the end of a labelled series, **Online scores** shows `OnlineF1Score(max_delay=D)`;
+changing D rescores the replay without running the detector again. An alarm matches a
 true change when its detection time falls in `[change, min(change + D, next_change))`; duplicate and late alarms
-are false alarms. The report includes precision, recall, mean/median detection delay, false alarms per 10,000
+are false alarms. The scores are F1, precision, recall, mean detection delay, false alarms per 10,000
 observed samples, and localization error. Detection delay uses the true change; the event log's latency uses the
 estimated location. Delay and localization are undefined when no alarms match. Completed replays can also be added
-to the Workbench runs for ordinary boundary metrics; those metrics do not measure alarm delay.
+to the Workbench runs (**Add to the Workbench runs**) for ordinary boundary metrics; those metrics do not measure
+alarm delay.
 
 Online support requires the current **tsseg main branch** (already specified by `requirements.txt` and
 `pyproject.toml`), including `BaseOnlineSegmenter` and `OnlineF1Score`. To refresh an older installation, run

@@ -143,9 +143,9 @@ def home_body_html() -> str:
         + '<div class="ts-section"><span class="ts-kicker">How it works</span>'
         + '<p class="ts-h2">From a series to a score</p></div>'
         + f'<div class="ts-steps">{steps}</div>'
-        + '<div class="ts-online-intro"><b>Try streaming segmentation</b><p>The Online tab reveals samples in order, '
-        + "with Play, Pause and Step. Compare estimated changes with alarm times, export the event log, and "
-        + "evaluate detection deadlines on labelled data.</p></div>"
+        + '<div class="ts-online-intro"><b>Try streaming segmentation</b><p>The Online tab plays a series as a '
+        + "stream: alarms appear as the detector raises them. Pause, seek or jump to the next alarm, compare "
+        + "estimated changes with alarm times, and score detection deadlines on labelled data.</p></div>"
         + '<div class="ts-section"><span class="ts-kicker">Example</span>'
         + '<p class="ts-h2">What a run looks like</p></div>'
         + figure

@@ -194,25 +194,28 @@ def create_app() -> gr.Blocks:
                 ONLINE_EXAMPLE["random_state"],
             )
 
-        online_btn.click(
-            load_online_example,
-            outputs=[
-                data_state,
-                data_ctx_state,
-                runs_state,
-                controls.source,
-                controls.mocap,
-                controls.synth,
-                controls.synth_length,
-                controls.synth_segments,
-                controls.synth_dims,
-                controls.synth_pattern,
-                controls.synth_noise,
-                controls.synth_recurring,
-                controls.synth_seed,
-            ],
-        ).then(**workbench.refresh).then(lambda: gr.Tabs(selected="tab_online"), outputs=tabs)
+        example_outputs = [
+            data_state,
+            data_ctx_state,
+            runs_state,
+            controls.source,
+            controls.mocap,
+            controls.synth,
+            controls.synth_length,
+            controls.synth_segments,
+            controls.synth_dims,
+            controls.synth_pattern,
+            controls.synth_noise,
+            controls.synth_recurring,
+            controls.synth_seed,
+        ]
+        online_btn.click(load_online_example, outputs=example_outputs).then(**workbench.refresh).then(
+            lambda: gr.Tabs(selected="tab_online"), outputs=tabs
+        )
 
+        # -- Online tab: its series is the Workbench's --
+        online.load_example.click(load_online_example, outputs=example_outputs).then(**workbench.refresh)
+        online.change_series.click(lambda: gr.Tabs(selected="tab_workbench"), outputs=tabs)
         # A completed replay joins the runs of the workbench
         online.add_event.then(**workbench.refresh)
 
