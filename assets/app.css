@@ -298,7 +298,7 @@ footer { display: none !important; }
 .ts-wb { align-items: flex-start !important; gap: 1.25rem !important; flex-wrap: nowrap !important; }
 .ts-rail {
   flex: 0 0 360px !important; width: 360px; align-self: flex-start; position: sticky; top: 0.75rem;
-  max-height: calc(100vh - 1.5rem); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin;
+  max-height: var(--ts-rail-max, calc(100vh - 1.5rem)); overflow: hidden auto; scrollbar-width: thin;
   gap: 0.55rem !important; padding: 0 0.4rem 0 0.1rem; flex-wrap: nowrap !important;
 }
 .ts-rail > * { flex-shrink: 0 !important; }
@@ -322,9 +322,10 @@ footer { display: none !important; }
 .ts-gt-row { align-items: flex-end !important; background: var(--ts-card) !important; }
 .ts-gt-row > * { background: var(--ts-card) !important; }
 .ts-gt-row button { flex: 0 0 auto !important; margin: 0 0.65rem 0.75rem 0 !important; }
+/* the Run button, under the menu: it stays at the top of the rail while the parameters scroll */
 .ts-run-bar {
-  position: sticky; bottom: 0; z-index: 5; gap: 0.4rem !important; padding: 0.7rem 0 0.35rem;
-  background: linear-gradient(to bottom, transparent, var(--body-background-fill) 0.7rem);
+  position: sticky; top: 0; z-index: 5; gap: 0.4rem !important; padding: 0.1rem 0 0.5rem;
+  background: linear-gradient(to top, transparent, var(--body-background-fill) 0.45rem);
 }
 .ts-canvas-bar { align-items: flex-end !important; gap: 0.9rem !important; flex-wrap: nowrap !important; }
 .ts-canvas-bar > .ts-html { flex: 1 1 auto; min-width: 0; }

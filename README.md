@@ -97,9 +97,10 @@ tsseg-app/
 | **Taxonomy** | The interactive grid of the documentation: every detector by search procedure and homogeneity criterion, with filters, search and a card per method |
 | **About** | Detectors of the demo with their place in the taxonomy, time complexity, licence and source; metrics and datasets |
 
-The Workbench keeps the series in view. A rail on the left holds the controls: **1 · Series**, then **2 · Detector**
-with its parameters and the **Run** button; the rail scrolls on its own, so a long parameter list never pushes the
-series off screen. The sample dataset is loaded on arrival; changing a control of the rail updates the series at
+The Workbench keeps the series in view. A rail on the left holds the controls: **1 · Series**, **2 · Detector**
+with the **Run** button right under its menu, then **3 · Parameters**. The rail ends at the bottom of the window and
+scrolls on its own, so a long parameter list never pushes the series off screen; the Run button stays at the top of
+the rail while the parameters scroll, and Enter in a parameter field runs the detector too. The sample dataset is loaded on arrival; changing a control of the rail updates the series at
 once (the runs of the previous series are cleared). On the right, the canvas shows the series, coloured by the
 ground truth or by any run (menu above the canvas, or click a row of the runs table), and one thin track per run
 under it: states in the colours of the ground truth, change point predictions in two greys with ink ticks, the

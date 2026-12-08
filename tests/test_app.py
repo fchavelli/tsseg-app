@@ -151,11 +151,23 @@ class TestAlgorithms:
         assert ".complexity-help:hover .complexity-tooltip" in app.APP_CSS
         meta = app.detector_meta_html(app._get_all_detector_choices()["Pelt"])
         assert "PELT" in meta and "Optimal (DP)" in meta and COMPLEXITY_HELP_HTML in meta
-        update_detectors = next(
-            item.fn for item in ui.fns.values() if item.fn and item.fn.__name__ == "update_detectors"
-        )
-        assert "[SD]" not in update_detectors("State Detection")["info"]
-        assert "[SD]" in update_detectors("Change Point Detection")["info"]
+        # The [SD] legend is the title of the "States" tag of a state detector
+        assert "[SD]" not in meta
+        assert "[SD]" in app.detector_meta_html(app._get_all_detector_choices()["Clap"])
+
+    def test_run_button_sits_under_the_menu_and_names_the_detector(self):
+        import app
+        from src.workbench_ui import detector_choices, run_button_label
+
+        ui = app.create_app()
+        detectors = app._get_all_detector_choices()
+        first = detectors[detector_choices("Change Point Detection")[0][1]]
+        buttons = [c["props"] for c in ui.config["components"] if c["type"] == "button"]
+        # Built with the rail, not inside the parameter render: on screen before any render
+        run = [b for b in buttons if "run-btn" in (b.get("elem_classes") or [])]
+        assert [b.get("value") for b in run] == [run_button_label(first)]
+        assert run_button_label(detectors["Pelt"]) == "Run PELT  ▶"
+        assert run_button_label(None) == "Run  ▶"
 
     def test_source_discovery_includes_lazy_exports(self):
         import importlib.util
