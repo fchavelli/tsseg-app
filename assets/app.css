@@ -36,6 +36,10 @@
 .ts-online-intro { margin-top: 1.4rem; border-left: 3px solid var(--ts-green); }
 .ts-tag.is-online { color: var(--ts-green); background: var(--ts-green-soft); }
 .gradio-container { width: 100% !important; max-width: 1440px !important; margin: 0 auto !important; }
+/* Gradio clips its container with overflow: hidden, which makes it the scroll
+   container of every sticky element inside: the rails would scroll away with
+   the page. clip cuts the same overflow without that side effect. */
+.gradio-container { overflow: clip !important; }
 .gradio-container > .main { max-width: 100% !important; }
 .ts-tabs, .ts-tabs > .tabitem { min-width: 0; }
 .gradio-container, .gradio-container * { -webkit-font-smoothing: antialiased; }
@@ -311,20 +315,49 @@ footer { display: none !important; }
 }
 .ts-rail-step b { color: var(--ts-ink); font: 750 1rem/1.2 var(--ts-font); }
 .ts-rail-step span { margin-left: auto; color: var(--ts-muted); font-size: 0.82rem; }
+.ts-rail-step em {
+  padding: 0.05rem 0.45rem; border-radius: 999px; background: var(--ts-primary-bg); color: var(--ts-primary);
+  font: normal 700 0.74rem/1.5 var(--ts-font);
+}
+/* a step header and its segmented control on one line */
+.ts-rail-head { flex-wrap: nowrap !important; align-items: center !important; gap: 0.6rem !important; margin-top: 0.3rem; }
+.ts-rail > .ts-rail-head:first-child { margin-top: 0; }
+.ts-rail-head > .ts-html { flex: 0 0 auto !important; min-width: 0 !important; width: auto !important; }
+.ts-rail-head .ts-rail-step { margin: 0 0 0 0.15rem; }
+.ts-rail-head > .ts-seg { flex: 1 1 0 !important; min-width: 0 !important; padding: 0 !important; background: transparent !important; }
+.ts-rail-head .ts-seg > .wrap { grid-auto-columns: minmax(max-content, 1fr); }
+.ts-rail-head .ts-seg > .wrap > label { padding: 0.34rem 0.55rem !important; font-size: 0.84rem !important; white-space: nowrap; }
 /* Gradio 6.6 drops the elem_classes of gr.Group: rail cards are the groups of the rail */
 .ts-rail .gr-group { border: 1px solid var(--ts-line) !important; border-radius: 14px !important; background: var(--ts-card) !important; overflow: hidden; }
 .ts-rail-msg p { margin: 0 !important; color: var(--ts-muted); font-size: 0.85rem; line-height: 1.45; }
 .ts-rail-msg:has(p:empty), .ts-rail-msg:empty { display: none; }
 .ts-param-group p { margin: 0.4rem 0 0 !important; color: var(--ts-ink); font-size: 0.86rem; }
 .ts-params { gap: 0.55rem !important; }
-.ts-params .detector-meta { padding: 0.2rem 0.15rem 0; }
+/* parameters: lower inputs, the header close to the Run button */
+.ts-params { --input-padding: 0.42rem 0.65rem; --block-label-margin: 0.1rem; }
+.ts-params > .column { gap: 0.4rem !important; }
+.ts-params .ts-rail-step { margin-top: 0.1rem; }
+/* step headers: no padding of the HTML block around them */
+.ts-rail .html-container:has(.ts-rail-step) { padding: 0.3rem 0 0.15rem !important; }
+/* the description of the detector, under its menu in the same card */
+.ts-rail .gr-group .block.detector-meta { padding: 0 0.85rem 0.75rem !important; background: var(--ts-card) !important; }
+.ts-rail .gr-group .block.detector-meta .html-container, .ts-rail .gr-group .block.detector-meta .detector-meta { padding: 0 !important; }
+.ts-rail .gr-group .detector-meta .ts-meta { gap: 0.3rem 0.4rem; font-size: 0.84rem; }
 .ts-params > .ts-rail-msg { padding: 0 0.2rem; }
 .ts-gt-row { align-items: flex-end !important; background: var(--ts-card) !important; }
 .ts-gt-row > * { background: var(--ts-card) !important; }
 .ts-gt-row button { flex: 0 0 auto !important; margin: 0 0.65rem 0.75rem 0 !important; }
+/* controls below the bottom of a rail that scrolls on its own: a fade and a word */
+.ts-rail::after {
+  content: "More below ↓"; position: sticky; bottom: 0; flex-shrink: 0; display: flex; align-items: flex-end;
+  justify-content: center; box-sizing: border-box; height: 2.6rem; margin-top: -2.6rem; padding-bottom: 0.35rem;
+  background: linear-gradient(to bottom, transparent, var(--body-background-fill) 65%);
+  color: var(--ts-primary); font: 650 0.78rem/1 var(--ts-font); pointer-events: none; opacity: 0; transition: opacity 0.15s;
+}
+.ts-rail.ts-more::after { opacity: 1; }
 /* the Run button, under the menu: it stays at the top of the rail while the parameters scroll */
 .ts-run-bar {
-  position: sticky; top: 0; z-index: 5; gap: 0.4rem !important; padding: 0.1rem 0 0.5rem;
+  position: sticky; top: 0; z-index: 5; gap: 0.4rem !important; padding: 0.1rem 0 0.25rem;
   background: linear-gradient(to top, transparent, var(--body-background-fill) 0.45rem);
 }
 .ts-canvas-bar { align-items: flex-end !important; gap: 0.9rem !important; flex-wrap: nowrap !important; }

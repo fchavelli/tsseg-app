@@ -150,10 +150,11 @@ class TestAlgorithms:
         assert any('id="tsseg-taxonomy"' in v for v in html)
         assert ".complexity-help:hover .complexity-tooltip" in app.APP_CSS
         meta = app.detector_meta_html(app._get_all_detector_choices()["Pelt"])
-        assert "PELT" in meta and "Optimal (DP)" in meta and COMPLEXITY_HELP_HTML in meta
-        # The [SD] legend is the title of the "States" tag of a state detector
-        assert "[SD]" not in meta
+        assert "Optimal (DP)" in meta and COMPLEXITY_HELP_HTML in meta
+        # Only a state detector is tagged; the [SD] legend is the title of its "States" tag
+        assert "[SD]" not in meta and "ts-tag is-sd" not in meta
         assert "[SD]" in app.detector_meta_html(app._get_all_detector_choices()["Clap"])
+        assert app.detector_meta_html(None) == ""
 
     def test_run_button_sits_under_the_menu_and_names_the_detector(self):
         import app
@@ -168,6 +169,26 @@ class TestAlgorithms:
         assert [b.get("value") for b in run] == [run_button_label(first)]
         assert run_button_label(detectors["Pelt"]) == "Run PELT  ▶"
         assert run_button_label(None) == "Run  ▶"
+
+    def test_parameters_come_right_after_the_run_button(self):
+        """The rail keeps the parameters on the first screen, as editable fields."""
+        import app
+        from src.style import APP_THEME
+        from src.workbench_ui import detector_choices, detector_meta_html, rail_step_html
+
+        ui = app.create_app()
+        detectors = app._get_all_detector_choices()
+        first = detectors[detector_choices("Change Point Detection")[0][1]]
+        html = [c["props"].get("value") for c in ui.config["components"] if c["type"] == "html"]
+        # The description of the detector is in the card of its menu, built with the rail
+        assert detector_meta_html(first) in html
+        # The step headers carry their segmented control: no step hint above the series
+        assert rail_step_html(1, "Series") in html and rail_step_html(2, "Detector") in html
+        assert "<em>5</em>" in rail_step_html(3, "Parameters", "Defaults fit this series", count=5)
+        # Inputs on white cards need a border to look editable
+        assert APP_THEME.input_border_width == "1px"
+        # Gradio's overflow: hidden container would make the sticky rails scroll away
+        assert ".gradio-container { overflow: clip !important; }" in app.APP_CSS
 
     def test_source_discovery_includes_lazy_exports(self):
         import importlib.util
