@@ -90,6 +90,8 @@ APP_THEME = gr.themes.Base(
     input_background_fill_dark="#0f141a",
     input_background_fill_focus="#ffffff",
     input_background_fill_focus_dark="#0f141a",
+    # Inputs sit on white cards: a border shows that a value can be edited
+    input_border_width="1px",
     input_border_color="#d5dce5",
     input_border_color_dark="#2b3340",
     input_border_color_focus="#2d5fb4",
@@ -223,15 +225,28 @@ _HEAD_SCRIPT = r"""
   // scrolls: each one ends at the bottom of the window, wherever its top is, so
   // its last controls can always be scrolled to. Not inside a frame: the
   // Hugging Face page sizes its frame to the content and scrolls itself.
+  // A rail with controls below its bottom says so (class ts-more).
   let fitQueued = false;
+  const watched = new WeakSet();
+  const resized = new ResizeObserver(queueFit);
   function fitRails() {
     fitQueued = false;
-    if (window.self !== window.top) return;
+    const framed = window.self !== window.top;
     for (const rail of document.querySelectorAll(".ts-rail")) {
       if (!rail.offsetParent) continue;
-      const top = Math.max(rail.getBoundingClientRect().top, 12);
-      const room = Math.max(window.innerHeight - top - 12, 320) + "px";
-      if (rail.style.getPropertyValue("--ts-rail-max") !== room) rail.style.setProperty("--ts-rail-max", room);
+      // A new parameter list changes what is left below the bottom
+      for (const part of rail.children) {
+        if (!watched.has(part)) {
+          watched.add(part);
+          resized.observe(part);
+        }
+      }
+      if (!framed) {
+        const top = Math.max(rail.getBoundingClientRect().top, 12);
+        const room = Math.max(window.innerHeight - top - 12, 320) + "px";
+        if (rail.style.getPropertyValue("--ts-rail-max") !== room) rail.style.setProperty("--ts-rail-max", room);
+      }
+      rail.classList.toggle("ts-more", rail.scrollHeight - rail.scrollTop - rail.clientHeight > 8);
     }
   }
   function queueFit() {
@@ -239,10 +254,11 @@ _HEAD_SCRIPT = r"""
     fitQueued = true;
     requestAnimationFrame(fitRails);
   }
-  window.addEventListener("scroll", queueFit, { passive: true });
+  // Capture: the scrolls of the rails themselves too
+  document.addEventListener("scroll", queueFit, { passive: true, capture: true });
   window.addEventListener("resize", queueFit);
-  // Only scrolling moves a rail. A tab mounts or shows its rail after the
-  // click that selects it: fit again once it is laid out.
+  // A tab mounts or shows its rail after the click that selects it: fit again
+  // once it is laid out.
   document.addEventListener(
     "click",
     () => {

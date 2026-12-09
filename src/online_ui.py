@@ -32,6 +32,7 @@ from .online import (
 )
 from .params import get_param_info
 from .utils import parse_user_value
+from .workbench_ui import rail_step_html
 
 logger = logging.getLogger(__name__)
 
@@ -139,12 +140,13 @@ def source_card_html(data) -> str:
 
 
 def online_meta_html(info) -> str:
-    """Name, online tag, memory and documentation of an online detector."""
+    """Online tag, memory and documentation of an online detector, under its menu."""
     from . import taxonomy
 
+    if info is None:
+        return ""
     memory = info.tags.get("online:memory", "unknown")
     parts = [
-        f"<b>{escape(info.display_name or info.name)}</b>",
         '<span class="ts-tag is-online">Online</span>',
         f'<span class="ts-tag" title="{escape(MEMORY_HELP.get(memory, ""))}">memory: {escape(memory)}</span>',
     ]
@@ -219,7 +221,7 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
             # ------------------------------------------------------------ rail
             with gr.Column(scale=0, min_width=340, elem_classes="ts-rail"):
                 gr.HTML(
-                    '<div class="ts-rail-step"><i>1</i><b>Stream</b><span>The Workbench series</span></div>',
+                    rail_step_html(1, "Stream", "The Workbench series"),
                     apply_default_css=False,
                     elem_classes="ts-html",
                 )
@@ -239,13 +241,22 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
                     normalization_note = gr.Markdown(NORMALIZATION_NOTES[RAW], elem_classes="ts-rail-msg")
 
                 gr.HTML(
-                    '<div class="ts-rail-step"><i>2</i><b>Detector</b><span>A change restarts the replay</span></div>',
+                    rail_step_html(2, "Detector", "A change restarts the replay"),
                     apply_default_css=False,
                     elem_classes="ts-html",
                 )
                 with gr.Group(elem_classes="ts-rail-card"):
                     detector = gr.Dropdown(
-                        choices=choices, value=default, label="Online detector", interactive=bool(choices)
+                        choices=choices,
+                        value=default,
+                        label="Online detector",
+                        show_label=False,
+                        interactive=bool(choices),
+                    )
+                    detector_meta = gr.HTML(
+                        online_meta_html(online.get(default)),
+                        apply_default_css=False,
+                        elem_classes=["detector-meta", "ts-html"],
                     )
                 params_area = gr.Column(elem_classes="ts-params")
 
@@ -288,6 +299,9 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
             trigger(
                 update_source, inputs=[data_state, detector, channel], outputs=[source_card, channel], **quiet
             ).then(reset_all, inputs=config, outputs=replay, **quiet)
+        detector.change(
+            lambda name: online_meta_html(online.get(name)), inputs=detector, outputs=detector_meta, **quiet
+        )
         channel.input(reset_all, inputs=config, outputs=replay, **quiet)
         normalization.input(lambda value: NORMALIZATION_NOTES[value], inputs=normalization, outputs=normalization_note)
         normalization.input(reset_stream, inputs=config, outputs=replay, **quiet)
@@ -295,16 +309,20 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
         # ------------------------------------------------------------ detector
         with params_area:
 
-            @gr.render(inputs=[detector, data_state, channel])
+            @gr.render(inputs=[detector, data_state, channel], show_progress="hidden")
             def render_online_params(name, data, selected_channel):
                 if name not in online:
                     return
                 info = online[name]
                 channels = data.n_dims if data is not None and selected_channel == "all" else 1
                 params = get_param_info(info.cls, data_ctx={"n_channels": channels})
-                gr.HTML(online_meta_html(info), apply_default_css=False, elem_classes=["detector-meta", "ts-html"])
                 if name in DETECTOR_NOTES:
                     gr.Markdown(DETECTOR_NOTES[name], elem_classes="ts-rail-msg")
+                gr.HTML(
+                    rail_step_html(3, "Parameters", "Applied at the next play", count=len(params)),
+                    apply_default_css=False,
+                    elem_classes="ts-html",
+                )
                 components = []
                 with gr.Group(elem_classes="ts-rail-card ts-param-card"):
                     if not params:

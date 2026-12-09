@@ -109,19 +109,28 @@ def detector_choices(task_label: str) -> list[tuple[str, str]]:
     return choices
 
 
-def detector_meta_html(info: DetectorInfo) -> str:
-    """Name, task, place in the taxonomy of the documentation and complexity."""
+def rail_step_html(number: int, title: str, hint: str = "", count: int | None = None) -> str:
+    """Numbered step of the rail: number, title, then an optional count and hint."""
+    chip = f"<em>{count}</em>" if count is not None else ""
+    note = f"<span>{escape(hint)}</span>" if hint else ""
+    return f'<div class="ts-rail-step"><i>{number}</i><b>{escape(title)}</b>{chip}{note}</div>'
+
+
+def detector_meta_html(info: DetectorInfo | None) -> str:
+    """Task, place in the taxonomy of the documentation, complexity and docs of a detector.
+
+    Shown under the menu, which already names the detector.
+    """
+    if info is None:
+        return ""
     from . import taxonomy
     from .about_data import COMPLEXITY_HELP_HTML
 
     cls_name = info.cls.__name__
     is_sd = info.detector_type == "state_detection"
-    task_tag = (
-        f'<span class="ts-tag is-sd" title="{escape(SD_TAG_TITLE)}">States</span>'
-        if is_sd
-        else '<span class="ts-tag is-cpd">Change points</span>'
-    )
-    parts = [f"<b>{escape(info.display_name or info.name)}</b>", task_tag]
+    # The task switch above the menu says the rest: only a state detector, which
+    # the change point menu lists too, is tagged
+    parts = [f'<span class="ts-tag is-sd" title="{escape(SD_TAG_TITLE)}">States</span>'] if is_sd else []
     place = taxonomy.placement(cls_name)
     if place:
         parts.append(
@@ -326,12 +335,11 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
         with gr.Row(equal_height=False, elem_classes="ts-wb"):
             # ------------------------------------------------------------ rail
             with gr.Column(scale=0, min_width=340, elem_classes="ts-rail"):
-                gr.HTML(
-                    '<div class="ts-rail-step"><i>1</i><b>Series</b><span>MoCap, synthetic or your CSV</span></div>',
-                    apply_default_css=False,
-                    elem_classes="ts-html",
-                )
-                with gr.Group(elem_classes="ts-rail-card"):
+                # Each step header carries its segmented control, and the detector's
+                # description sits in the card of its menu: the parameters come
+                # right after the Run button, on the first screen of a laptop.
+                with gr.Row(elem_classes="ts-rail-head"):
+                    gr.HTML(rail_step_html(1, "Series"), apply_default_css=False, elem_classes="ts-html")
                     source = gr.Radio(
                         choices=[("MoCap", SOURCES[0]), ("Synthetic", SOURCES[1]), ("CSV", SOURCES[2])],
                         value="Sample dataset",
@@ -339,15 +347,9 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                         container=False,
                         elem_classes="ts-seg",
                     )
+                with gr.Group(elem_classes="ts-rail-card"):
                     with gr.Column(visible=True) as mocap_controls:
-                        trial = gr.Slider(
-                            0,
-                            8,
-                            value=0,
-                            step=1,
-                            label="MoCap trial",
-                            info="CMU MoCap subject 86, 4 channels",
-                        )
+                        trial = gr.Slider(0, 8, value=0, step=1, label="Trial of CMU MoCap subject 86")
                     with gr.Column(visible=False) as synth_controls:
                         synth_length = gr.Slider(200, 10000, value=1000, step=50, label="Length")
                         synth_segments = gr.Slider(2, 12, value=3, step=1, label="Segments")
@@ -396,12 +398,8 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                         )
                     series_msg = gr.Markdown("", elem_classes="ts-rail-msg")
 
-                gr.HTML(
-                    '<div class="ts-rail-step"><i>2</i><b>Detector</b><span>Pick one and run it</span></div>',
-                    apply_default_css=False,
-                    elem_classes="ts-html",
-                )
-                with gr.Group(elem_classes="ts-rail-card"):
+                with gr.Row(elem_classes="ts-rail-head"):
+                    gr.HTML(rail_step_html(2, "Detector"), apply_default_css=False, elem_classes="ts-html")
                     task_selector = gr.Radio(
                         choices=[("Change points", "Change Point Detection"), ("States", "State Detection")],
                         value="Change Point Detection",
@@ -409,7 +407,9 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                         container=False,
                         elem_classes="ts-seg",
                     )
-                    first = detector_choices("Change Point Detection")
+                first = detector_choices("Change Point Detection")
+                first_info = detectors.get(first[0][1]) if first else None
+                with gr.Group(elem_classes="ts-rail-card"):
                     detector_dropdown = gr.Dropdown(
                         choices=first,
                         value=first[0][1] if first else None,
@@ -417,12 +417,17 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                         show_label=False,
                         interactive=True,
                     )
+                    detector_meta = gr.HTML(
+                        detector_meta_html(first_info),
+                        apply_default_css=False,
+                        elem_classes=["detector-meta", "ts-html"],
+                    )
                 # Outside the parameters, right under the menu: the button is on screen
                 # as soon as a detector is picked, and stays at the top of the rail
                 # while the parameters scroll under it.
                 with gr.Column(elem_classes="ts-run-bar"):
                     run_btn = gr.Button(
-                        run_button_label(detectors.get(first[0][1]) if first else None),
+                        run_button_label(first_info),
                         variant="primary",
                         elem_classes="run-btn",
                     )
@@ -630,30 +635,28 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
 
         task_selector.input(update_detectors, inputs=[task_selector], outputs=[detector_dropdown])
         detector_dropdown.change(
-            lambda name: (run_button_label(detectors.get(name)), ""),
+            lambda name: (run_button_label(detectors.get(name)), "", detector_meta_html(detectors.get(name))),
             inputs=[detector_dropdown],
-            outputs=[run_btn, feedback],
+            outputs=[run_btn, feedback, detector_meta],
         )
 
         with params_area:
 
-            @gr.render(inputs=[detector_dropdown, data_ctx_state])
+            @gr.render(inputs=[detector_dropdown, data_ctx_state], show_progress="hidden")
             def render_params(detector_name, data_ctx):
                 if not detector_name or detector_name not in detectors:
                     gr.Markdown("*Pick a detector.*")
                     return
                 info = detectors[detector_name]
-                gr.HTML(detector_meta_html(info), apply_default_css=False, elem_classes=["detector-meta", "ts-html"])
-                gr.HTML(
-                    '<div class="ts-rail-step"><i>3</i><b>Parameters</b><span>Defaults fit this series</span></div>',
-                    apply_default_css=False,
-                    elem_classes="ts-html",
-                )
-
                 param_infos = get_param_info(info.cls, data_ctx=data_ctx)
                 param_infos = [p for p in param_infos if p["name"] in GT_PARAM_NAMES] + [
                     p for p in param_infos if p["name"] not in GT_PARAM_NAMES
                 ]
+                gr.HTML(
+                    rail_step_html(3, "Parameters", "Defaults fit this series", count=len(param_infos)),
+                    apply_default_css=False,
+                    elem_classes="ts-html",
+                )
                 adjustments = [p["adjust_reason"] for p in param_infos if p.get("adjusted")]
                 if adjustments:
                     gr.Markdown("Adjusted to this series: " + "; ".join(adjustments), elem_classes="ts-rail-msg")
