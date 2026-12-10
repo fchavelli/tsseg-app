@@ -50,8 +50,11 @@ def _get_all_detector_choices():
     return get_all_detectors()
 
 
-# Series of the "Try online detection" button: one channel, four mean levels
-ONLINE_EXAMPLE = dict(length=1000, n_segments=4, n_dims=1, pattern="constant", noise_level=0.5, random_state=42)
+# Series of the "Try online detection" button: one channel, four mean levels.
+# FOCuS, NP-FOCuS, gridcp and Bagel calibrate their threshold on the first 300
+# points of the stream, which must be free of changes: with this seed the first
+# change is at point 404 (seed 42 put it at 295, which silenced gridcp).
+ONLINE_EXAMPLE = dict(length=1000, n_segments=4, n_dims=1, pattern="constant", noise_level=0.5, random_state=48)
 
 
 # ============================================================================
