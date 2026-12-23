@@ -180,6 +180,11 @@ def channel_choices(data, info) -> tuple[list[tuple[str, str]], str | None]:
     return choices, "0"
 
 
+def stream_form(data, name, channel) -> tuple[str | None, int]:
+    """What the parameter fields depend on: the detector and its number of channels."""
+    return name, data.n_dims if data is not None and channel == "all" else 1
+
+
 def _deadline(value) -> int:
     try:
         return max(1, int(value))
@@ -201,6 +206,7 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
 
     with gr.Tab("Online", id="tab_online"):
         session_state = gr.State(None)
+        form = gr.State((None, 1))  # what the parameter fields show: see stream_form
         gr.HTML(
             tab_head_html(
                 "Streaming · Change point detection",
@@ -291,30 +297,32 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
             info = online.get(name)
             options, fallback = channel_choices(data, info)
             value = selected_channel if selected_channel in [v for _, v in options] else fallback
-            return source_card_html(data), gr.update(choices=options, value=value)
+            return source_card_html(data), gr.update(choices=options, value=value), stream_form(data, name, value)
 
         config = [data_state, detector, channel, normalization]
         replay = [session_state, player]
         for trigger in (data_state.change, detector.change):
             trigger(
-                update_source, inputs=[data_state, detector, channel], outputs=[source_card, channel], **quiet
+                update_source, inputs=[data_state, detector, channel], outputs=[source_card, channel, form], **quiet
             ).then(reset_all, inputs=config, outputs=replay, **quiet)
         detector.change(
             lambda name: online_meta_html(online.get(name)), inputs=detector, outputs=detector_meta, **quiet
         )
         channel.input(reset_all, inputs=config, outputs=replay, **quiet)
+        channel.input(stream_form, inputs=[data_state, detector, channel], outputs=form, **quiet)
         normalization.input(lambda value: NORMALIZATION_NOTES[value], inputs=normalization, outputs=normalization_note)
         normalization.input(reset_stream, inputs=config, outputs=replay, **quiet)
 
         # ------------------------------------------------------------ detector
         with params_area:
-
-            @gr.render(inputs=[detector, data_state, channel], show_progress="hidden")
-            def render_online_params(name, data, selected_channel):
+            # Not from the channel menu: a new series would send its previous value, which the
+            # updated menu refuses ("all" for a single channel), and leave the player stuck
+            @gr.render(inputs=form, show_progress="hidden")
+            def render_online_params(current):
+                name, channels = current
                 if name not in online:
                     return
                 info = online[name]
-                channels = data.n_dims if data is not None and selected_channel == "all" else 1
                 params = get_param_info(info.cls, data_ctx={"n_channels": channels})
                 if name in DETECTOR_NOTES:
                     gr.Markdown(DETECTOR_NOTES[name], elem_classes="ts-rail-msg")

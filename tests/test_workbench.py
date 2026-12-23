@@ -117,3 +117,19 @@ def test_removing_and_loading_reset_the_runs(ui):
     # a CSV source without a file keeps the current series
     kept = load_series(*synthetic(source="Upload CSV"), [HMM])
     assert "Upload a CSV" in kept[3]
+
+
+def test_online_parameters_do_not_read_the_channel_menu(ui):
+    """A new series updates the menu while the fields render: its previous value would be refused."""
+    renders = [item for item in ui.fns.values() if item.fn and item.fn.__name__ == "apply"]
+    assert renders
+    assert "Channels" not in {getattr(component, "label", None) for item in renders for component in item.inputs}
+
+
+def test_form_of_the_online_parameters():
+    from src.online_ui import stream_form
+
+    series = TimeSeriesData(signal=np.zeros((10, 4)))
+    assert stream_form(series, "MSSA", "all") == ("MSSA", 4)
+    assert stream_form(series, "MSSA", "2") == ("MSSA", 1)
+    assert stream_form(None, "MSSA", None) == ("MSSA", 1)
