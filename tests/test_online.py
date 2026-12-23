@@ -55,9 +55,12 @@ class RecordingDetector(BaseOnlineSegmenter):
 
 @pytest.mark.parametrize("normalization", [RAW, CAUSAL])
 def test_replay_is_invariant_to_chunks(data, normalization):
+    # FOCuS calibrates its threshold on the first 300 points by default, the whole
+    # fixture: the fixed threshold lets it alarm at the changes (100 and 200)
+    params = {"n_calibration": 0}
     logs = []
     for size in [1, 17, 250]:
-        session = OnlineSession.create(data, info_for(FOCuSDetector), {}, normalization=normalization)
+        session = OnlineSession.create(data, info_for(FOCuSDetector), params, normalization=normalization)
         session.advance(size)
         assert session.cursor == size
         while not session.complete:
@@ -66,7 +69,7 @@ def test_replay_is_invariant_to_chunks(data, normalization):
         assert len(session.events) >= 2
         logs.append(session.events.copy())
     # the app ingests the stream in time slices: same alarms, same detection times
-    sliced = OnlineSession.create(data, info_for(FOCuSDetector), {}, normalization=normalization)
+    sliced = OnlineSession.create(data, info_for(FOCuSDetector), params, normalization=normalization)
     while not sliced.complete:
         sliced.advance_for(0.0, block_size=40)  # one block per call
     logs.append(sliced.events.copy())

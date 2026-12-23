@@ -666,6 +666,21 @@
    "typical": false
   },
   {
+   "name": "BOCPDMS",
+   "cls": "BOCPDMSDetector",
+   "page": "bocpdms",
+   "search": "bayes",
+   "row": "model",
+   "approach": "online: run length and model posterior over Bayesian (V)AR models, MAP",
+   "ref": "Knoblauch & Damoulas (2018), ICML",
+   "cx": "|M|Rk^3 n",
+   "cx_html": "O(<i>M</i><i>R</i><i>k</i><sup>3</sup> <i>n</i>)",
+   "deep": false,
+   "status": "tsseg",
+   "bench": false,
+   "typical": false
+  },
+  {
    "name": "BEAST",
    "cls": "BeastDetector",
    "page": "beast",
