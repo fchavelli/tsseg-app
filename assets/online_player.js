@@ -7,7 +7,7 @@
 // reveals the samples in order and raises each alarm once the stream reaches its
 // detection time. Play, pause, seek and speed never call the server. Events sent
 // to the server: "play" (start the detector), "submit" (new deadline D), "select"
-// (add the replay to the Workbench runs).
+// (add the replay to the Workbench runs, or write its Python script).
 const $ = (selector) => element.querySelector(selector);
 const root = $(".tsp");
 const canvas = $(".tsp-stage canvas");
@@ -18,7 +18,7 @@ const ui = {
   scrub: $(".tsp-scrub"), buffer: $(".tsp-buffer"), time: $(".tsp-time"), speed: $(".tsp-speed"),
   state: $(".tsp-state"), msg: $(".tsp-msg"), count: $(".tsp-count"), rows: $(".tsp-rows-body"),
   empty: $(".tsp-empty"), csv: $(".tsp-csv"), deadline: $(".tsp-deadline"), kpis: $(".tsp-kpis"),
-  note: $(".tsp-score-note"), add: $(".tsp-add"),
+  note: $(".tsp-score-note"), add: $(".tsp-add"), script: $(".tsp-script"),
 };
 const ICON = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L18.6 12z"/></svg>',
@@ -317,6 +317,7 @@ function renderScores() {
   const key = JSON.stringify([done, evaluation, stream && stream.added, stream && stream.token]);
   if (key === scoresKey) return;
   scoresKey = key;
+  ui.script.disabled = !stream || stream.status !== "done";
   ui.add.disabled = !done || !!(stream && stream.added);
   ui.add.textContent = stream && stream.added ? "Added to the Workbench runs ✓" : "Add to the Workbench runs";
   if (!done || !evaluation) {
@@ -791,6 +792,9 @@ ui.deadline.addEventListener("input", () => {
 });
 ui.add.addEventListener("click", () => {
   if (stream && stream.status === "done") trigger("select", { action: "add", token, deadline: deadline() });
+});
+ui.script.addEventListener("click", () => {
+  if (stream && stream.status === "done") trigger("select", { action: "script", token, deadline: deadline() });
 });
 const themeWatch = new MutationObserver(() => {
   colors = null;

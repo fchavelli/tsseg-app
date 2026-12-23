@@ -528,6 +528,7 @@ footer { display: none !important; }
   font: normal 700 0.76rem/1.5 var(--ts-font); font-variant-numeric: tabular-nums;
 }
 .tsp-link { margin-left: auto; padding: 0; border: 0; background: none; color: var(--ts-primary); font: 600 0.82rem/1.3 var(--ts-font); cursor: pointer; }
+.tsp-link + .tsp-link { margin-left: 0.9rem; }
 .tsp-link:disabled { color: var(--ts-muted); opacity: 0.6; cursor: default; }
 .tsp-deadline {
   width: 4.2rem; padding: 0.2rem 0.4rem; border: 1px solid var(--ts-line); border-radius: 7px; background: var(--ts-card);

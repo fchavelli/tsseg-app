@@ -41,6 +41,7 @@ from .scoring import (
     run_states,
     score_runs,
 )
+from .snippet import new_seed, python_script, run_with_numpy_seed, with_seed, write_download
 from .utils import (
     align_states_via_hungarian,
     interpret_predictions,
@@ -58,6 +59,7 @@ TASK_LABELS = {
 }
 MAX_EXECUTION_TIME = 300  # seconds
 MAX_RUNS = 20
+SCRIPT_LABEL = "Python script that repeats the run"
 SOURCES = ["Sample dataset", "Synthetic", "Upload CSV"]
 SD_TAG_TITLE = (
     "State detector: each point gets a state, and a state can come back later. "
@@ -165,6 +167,38 @@ def run_detector(detector_info: DetectorInfo, params: dict[str, Any], signal: np
             raise RuntimeError(f"Execution failed: {exc}") from exc
 
     return run_with_timeout(_execute, timeout=MAX_EXECUTION_TIME)
+
+
+def make_run(info: DetectorInfo, params: dict[str, Any], data: TimeSeriesData) -> dict:
+    """Run a detector on the series: its result, and what repeats it (``src/snippet.py``).
+
+    A seed is drawn for each run and kept with it, so two runs of a random
+    detector differ as before, and each one can be repeated.
+    """
+    seed = new_seed()
+    params = with_seed(info.cls, params, seed)
+    expect_states = info.detector_type == "state_detection"
+    start = time.time()
+    output, numpy_seed_used = run_with_numpy_seed(lambda: run_detector(info, params, data.signal), seed)
+    elapsed = time.time() - start
+    pred_states, pred_cps = interpret_predictions(output, data.length, expect_states)
+    if expect_states and pred_states is not None and data.has_ground_truth:
+        pred_states = align_states_via_hungarian(data.ground_truth, pred_states)
+        pred_cps = states_to_change_points(pred_states)
+    shown = {**params, "numpy seed": seed} if numpy_seed_used else params
+    return {
+        "name": info.display_name or info.name,
+        "params": {k: str(v) for k, v in shown.items()},
+        "pred_states": pred_states.tolist() if pred_states is not None else None,
+        "pred_cps": list(pred_cps or []),
+        "task": info.detector_type,
+        "elapsed": elapsed,
+        "replay": {
+            "cls": info.cls.__name__,
+            "params": params,
+            "numpy_seed": seed if numpy_seed_used else None,
+        },
+    }
 
 
 def _parse_params(param_infos: list[dict], values) -> dict[str, Any]:
@@ -454,10 +488,12 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                     remove_btn = gr.Button("Remove selected run", size="sm", scale=0, min_width=160)
                     clear_btn = gr.Button("Clear runs", size="sm", scale=0, min_width=100)
                     export_btn = gr.Button("Export CSV", size="sm", scale=0, min_width=100)
+                    script_btn = gr.Button("Python script", size="sm", scale=0, min_width=110)
                 runs_table = gr.Dataframe(
                     interactive=False, wrap=False, visible=False, elem_classes="ts-runs-table", show_label=False
                 )
                 export_file = gr.File(label="Runs and scores (CSV)", visible=False)
+                script_file = gr.File(label=SCRIPT_LABEL, visible=False)
                 with gr.Accordion("Metrics", open=False, elem_classes="ts-fold"):
                     gr.Markdown(
                         "Change point metrics score every run on its boundaries. State metrics score the runs that "
@@ -492,7 +528,8 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
 
         # ------------------------------------------------------------ views
         view_inputs = [data_state, runs_state, band, cpd_metrics_cb, sd_metrics_cb, f1_margin]
-        view_outputs = [canvas_head, band, canvas, runs_head, runs_table, chart, sms_table, sms_chart, export_file]
+        view_outputs = [canvas_head, band, canvas, runs_head, runs_table, chart, sms_table, sms_chart]
+        view_outputs += [export_file, script_file]
 
         def refresh(data, runs, band_value, cpd_m, sd_m, margin):
             runs = runs or []
@@ -508,6 +545,7 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                 make_metrics_bar_chart(scores) if scores is not None else None,
                 sms,
                 make_sms_breakdown_chart(sms) if sms is not None else None,
+                gr.update(value=None, visible=False),
                 gr.update(value=None, visible=False),
             )
 
@@ -552,6 +590,22 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
 
         export_btn.click(
             export_runs, inputs=[data_state, runs_state, cpd_metrics_cb, sd_metrics_cb, f1_margin], outputs=export_file
+        )
+
+        def export_script(data, runs, band_value, cpd_m, sd_m, margin):
+            """Script of the selected run, or of the last one."""
+            if not runs:
+                gr.Info("Run a detector first: the script repeats a run.")
+                return gr.update(value=None, visible=False)
+            index = int(band_value) if str(band_value).isdigit() and int(band_value) < len(runs) else len(runs) - 1
+            script = python_script(data, runs[index], cpd_metrics=cpd_m, sd_metrics=sd_m, margin=margin)
+            label = f"{SCRIPT_LABEL} {run_label(index, runs[index])}"
+            return gr.update(value=write_download(data, script), label=label, visible=True)
+
+        script_btn.click(
+            export_script,
+            inputs=[data_state, runs_state, band, cpd_metrics_cb, sd_metrics_cb, f1_margin],
+            outputs=script_file,
         )
 
         # ------------------------------------------------------------ series
@@ -734,26 +788,12 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                         if warnings:
                             msg += "  \nAdjusted: " + "; ".join(warnings)
                         return msg, gr.skip()
-                    expect_states = info.detector_type == "state_detection"
                     try:
-                        t0 = time.time()
-                        output = run_detector(info, params, data.signal)
-                        elapsed = time.time() - t0
-                        pred_states, pred_cps = interpret_predictions(output, data.length, expect_states)
-                        if expect_states and pred_states is not None and data.has_ground_truth:
-                            pred_states = align_states_via_hungarian(data.ground_truth, pred_states)
-                            pred_cps = states_to_change_points(pred_states)
+                        run = make_run(info, params, data)
                     except Exception as exc:
                         logger.error("Detector failed: %s", traceback.format_exc())
                         return f"**Error:** {exc}", gr.skip()
-                    run = {
-                        "name": info.display_name or detector_name,
-                        "params": {k: str(v) for k, v in params.items()},
-                        "pred_states": pred_states.tolist() if pred_states is not None else None,
-                        "pred_cps": list(pred_cps or []),
-                        "task": info.detector_type,
-                        "elapsed": elapsed,
-                    }
+                    pred_states, elapsed = run_states(run), run["elapsed"]
                     n_cps = len(run["pred_cps"])
                     found = f"{n_cps} change point{'s' if n_cps != 1 else ''}"
                     if pred_states is not None:

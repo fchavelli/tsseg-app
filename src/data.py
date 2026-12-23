@@ -23,6 +23,7 @@ class TimeSeriesData:
     change_points: Optional[list[int]] = None
     name: str = "Unknown"
     n_dims: int = 1
+    mocap_trial: Optional[int] = None  # set for the series that tsseg ships
 
     def __post_init__(self):
         if self.signal.ndim == 1:
@@ -403,6 +404,7 @@ def load_mocap_dataset(trial: int = 0) -> TimeSeriesData:
         signal=X,
         ground_truth=y,
         name=f"Sample dataset (CMU MoCap 86, trial {trial})",
+        mocap_trial=int(trial),
     )
 
 

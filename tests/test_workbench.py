@@ -90,7 +90,7 @@ def test_table_as_shown():
 def test_runs_reach_the_canvas_and_the_table(ui):
     data = TimeSeriesData(signal=np.random.default_rng(0).normal(size=(100, 2)), ground_truth=TRUTH)
     refresh = fn(ui, "refresh")
-    head, band, fig, runs_head, table, chart, sms, sms_chart, export = refresh(
+    head, band, fig, runs_head, table, chart, sms, sms_chart, export, script = refresh(
         data, [HMM, PELT], "1", ["F1 Score"], ["State Matching Score"], 5
     )
     assert "100 points" in head and "2 channels" in head
@@ -98,7 +98,7 @@ def test_runs_reach_the_canvas_and_the_table(ui):
     assert list(fig.layout.yaxis2.ticktext[2].split(">")[1].split("<")[:1]) == ["2. PELT"]
     assert "<b" in fig.layout.yaxis2.ticktext[2]  # the run colouring the series
     assert table["visible"] and table["value"]["SMS"].tolist() == ["1.000", "–"]
-    assert chart is not None and sms is not None and not export["visible"]
+    assert chart is not None and sms is not None and not export["visible"] and not script["visible"]
 
     empty = refresh(data, [], "1", ["F1 Score"], [], 5)
     assert empty[1]["value"] == "truth" and not empty[4]["visible"]
@@ -117,6 +117,18 @@ def test_removing_and_loading_reset_the_runs(ui):
     # a CSV source without a file keeps the current series
     kept = load_series(*synthetic(source="Upload CSV"), [HMM])
     assert "Upload a CSV" in kept[3]
+
+
+def test_python_script_of_the_selected_run(ui):
+    data = TimeSeriesData(signal=np.random.default_rng(0).normal(size=(100, 2)), ground_truth=TRUTH)
+    replay = {"cls": "PeltDetector", "params": {"penalty": 2.0}, "numpy_seed": None}
+    runs = [{**PELT, "replay": replay}, {**PELT, "replay": {**replay, "params": {"penalty": 9.0}}}]
+    scripts = [item.fn for item in ui.fns.values() if item.fn and item.fn.__name__ == "export_script"]
+    export_script = next(f for f in scripts if "workbench" in f.__module__)
+    assert not export_script(data, [], "truth", [], [], 5)["visible"]
+    for band, label in (("0", "1. PELT"), ("truth", "2. PELT")):  # no selection: the last run
+        update = export_script(data, runs, band, ["Covering"], [], 5)
+        assert update["visible"] and update["label"].endswith(label) and update["value"].endswith(".zip")
 
 
 def test_online_parameters_do_not_read_the_channel_menu(ui):
