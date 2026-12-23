@@ -84,7 +84,7 @@ class TestAlgorithms:
 
     def test_catalogue_tracks_runtime_detectors(self):
         from src import taxonomy
-        from src.about_data import build_algo_table
+        from src.about_data import ALGO_ENTRIES, build_algo_table
         from src.algorithms import get_all_detectors
 
         detectors = get_all_detectors()
@@ -97,6 +97,10 @@ class TestAlgorithms:
         assert table.count("<tr>") == len(detectors) + 1
         assert all(info.cls.__name__ in table for info in detectors.values())
         assert "Optimal (DP)" in table and "Model or distribution, by cost" in table
+        # every one has its licence and source, and none is left from a removed detector
+        entries = {entry.name.casefold() for entry in ALGO_ENTRIES}
+        assert {name.casefold() for name in detectors} <= entries
+        assert entries <= {name.casefold() for name in detectors} | {"tscp2"}  # no TensorFlow in the demo
         assert "O(<i>d</i>" in table
 
     def test_taxonomy_follows_the_documentation(self):
