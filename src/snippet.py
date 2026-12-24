@@ -72,8 +72,7 @@ def new_seed() -> int:
 def run_with_numpy_seed(fn: Callable[[], Any], seed: int) -> tuple[Any, bool]:
     """Call ``fn`` with NumPy's global generator seeded; tell whether ``fn`` used it.
 
-    A few detectors (HDP-HSMM, iCID) draw from this generator and have no seed
-    of their own.
+    Detectors without a seed of their own can draw from this generator.
     """
     np.random.seed(seed)
     before = np.random.get_state()

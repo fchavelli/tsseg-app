@@ -124,7 +124,7 @@ def home_body_html() -> str:
         "motion-capture recording: the ground truth (seven segments in four states, state A coming back "
         "three times), the change points found by BottomUp with an RBF cost without being told how many "
         '(Covering 0.75), and the states found by Time2State told that there are four (State Matching Score 0.93)">'
-        "<figcaption>The sample dataset, segmented in this demo: change points of BottomUp (unsupervised) "
+        "<figcaption>The sample dataset, segmented in this demo: change points of BottomUp (non-guided) "
         "and states of Time2State (told the number of states), each scored against the truth.</figcaption>"
         "</figure>"
     )

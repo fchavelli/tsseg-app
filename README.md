@@ -191,7 +191,7 @@ The taxonomy is declared once, in the documentation of tsseg (`docs/_ext/tsseg_t
 python scripts/sync_taxonomy.py ../tsseg   # writes src/taxonomy_spec.json and assets/taxonomy/
 ```
 
-Capabilities (unsupervised or guided, multivariate, optional extra) are read at runtime from the estimator tags of the
+Capabilities (non-guided or guided, multivariate, optional extra) are read at runtime from the estimator tags of the
 installed tsseg. The figure of the Home tab, `assets/demo.svg`, is the one of the tsseg README.
 
 ## Development
