@@ -6,7 +6,7 @@ https://fchavelli.github.io/tsseg/taxonomy.html and in the TSB-SEG benchmark.
 
 The declarations come from ``taxonomy_spec.json``, a copy of the documentation's
 ``docs/_ext/tsseg_taxonomy.py`` made by ``scripts/sync_taxonomy.py``. The
-capabilities (unsupervised or guided, univariate or multivariate, optional
+capabilities (non-guided or guided, univariate or multivariate, optional
 extra) are read from the estimator tags of the installed tsseg, as the
 documentation does at build time. ``assets/taxonomy/taxonomy.js`` renders the
 interactive grid from :func:`taxonomy_data`.
@@ -103,8 +103,8 @@ def _tags(cls) -> dict:
     get = cls.get_class_tag
     return {
         "task": TASKS.get(get("detector_type")),
-        "unsup": bool(get("capability:unsupervised", False)),
-        "guided": bool(get("capability:semi_supervised", False)),
+        "unsup": bool(get("capability:non_guided", False)),
+        "guided": bool(get("capability:guided", False)),
         "online": bool(get("capability:online", False)),
         "uni": bool(get("capability:univariate", False)),
         "mv": bool(get("capability:multivariate", False)),

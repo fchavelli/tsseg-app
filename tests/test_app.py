@@ -84,7 +84,7 @@ class TestAlgorithms:
 
     def test_catalogue_tracks_runtime_detectors(self):
         from src import taxonomy
-        from src.about_data import build_algo_table
+        from src.about_data import ALGO_ENTRIES, build_algo_table
         from src.algorithms import get_all_detectors
 
         detectors = get_all_detectors()
@@ -97,6 +97,10 @@ class TestAlgorithms:
         assert table.count("<tr>") == len(detectors) + 1
         assert all(info.cls.__name__ in table for info in detectors.values())
         assert "Optimal (DP)" in table and "Model or distribution, by cost" in table
+        # every one has its licence and source, and none is left from a removed detector
+        entries = {entry.name.casefold() for entry in ALGO_ENTRIES}
+        assert {name.casefold() for name in detectors} <= entries
+        assert entries <= {name.casefold() for name in detectors} | {"tscp2"}  # no TensorFlow in the demo
         assert "O(<i>d</i>" in table
 
     def test_taxonomy_follows_the_documentation(self):
@@ -114,8 +118,8 @@ class TestAlgorithms:
         from tsseg.algorithms import PeltDetector
 
         # capabilities come from the estimator tags, as in the documentation
-        assert pelt["unsup"] is PeltDetector.get_class_tag("capability:unsupervised")
-        assert pelt["guided"] is PeltDetector.get_class_tag("capability:semi_supervised")
+        assert pelt["unsup"] is PeltDetector.get_class_tag("capability:non_guided")
+        assert pelt["guided"] is PeltDetector.get_class_tag("capability:guided")
         html = taxonomy.taxonomy_html()
         assert 'id="tsseg-taxonomy"' in html and 'id="tsseg-taxonomy-data"' in html
         assert "</script" not in html[html.index("tsseg-taxonomy-data") : -len("</script>")]
@@ -271,6 +275,23 @@ class TestParams:
             assert len(params) > 0
             names = [p["name"] for p in params]
             assert "model" in names
+
+    @pytest.mark.parametrize("name", ["Pelt", "BinSeg", "BottomUp", "Window"])
+    def test_penalties_are_scaled(self, name):
+        """The result does not depend on the units, with the default penalty or a typed one."""
+        from src.algorithms import get_all_detectors
+        from src.params import get_param_info, validate_params_for_detector
+
+        cls = get_all_detectors()[name].cls
+        fields = {p["name"]: p["default"] for p in get_param_info(cls, {"n_samples": 600, "n_channels": 1})}
+        assert fields["pen_scale"] == "bic"
+        x = np.repeat([0.0, 4.0, 0.0], 200) + np.random.default_rng(0).normal(size=600)
+        penalty = "pen" if name == "Window" else "penalty"
+        for value in (fields[penalty], 5.0):
+            params, _, errors = validate_params_for_detector(cls, {**fields, penalty: value})
+            assert not errors
+            for scale in (0.001, 1.0, 1000.0):
+                assert cls(**params).fit_predict(x * scale).tolist() == [200, 400]
 
     def test_tunable_ranges(self):
         from src.params import get_tunable_ranges

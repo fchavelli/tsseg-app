@@ -316,7 +316,14 @@ def _fallback_upper_f(default: Any, lo: float) -> float:
 # translates the sentinel value (``0``) back to the upstream string in
 # :func:`apply_sentinel_translations` before instantiating the detector.
 
+# A penalty typed in the demo is a coefficient that fits any series, like the default penalty of tsseg.
+_SCALED_PENALTY = {"pen_scale": {"default": "bic"}}
+
 _PARAM_OVERRIDES: Dict[str, Dict[str, Dict[str, Any]]] = {
+    "PeltDetector": _SCALED_PENALTY,
+    "BinSegDetector": _SCALED_PENALTY,
+    "BottomUpDetector": _SCALED_PENALTY,
+    "WindowDetector": _SCALED_PENALTY,
     "ClaspDetector": {
         "n_segments": {
             "type": "int",

@@ -110,11 +110,27 @@ ground truth or by any run (menu above the canvas, or click a row of the runs ta
 under it: states in the colours of the ground truth, change point predictions in two greys with ink ticks, the
 true change points dotted across all tracks. The runs table scores every run with the selected change point
 metrics, and the runs with states with the selected state metrics; **Export CSV** saves it with the full
-parameters and change points.
+parameters and change points. **Python script** repeats the selected run outside the app (see below).
 
 Detectors carry the names of the documentation (PELT, GGS, Gaussian HMM, …). In the change point menu, state detectors carry a compact **[SD]** badge. Their state labels are still scored with the state metrics after a run.
 
 Synthetic data uses a minimum segment length, distinct channel profiles and a reproducible seed. Level matching at boundaries is optional and off by default because it can hide genuine level changes. Gaussian-process patterns are sampled on a bounded knot grid and interpolated, so the full 10,000-point range stays practical.
+
+## Python script of a run
+
+**Python script** (Workbench, for the run coloured on the canvas or else the last one; Online, once the replay is
+computed) downloads a script that repeats the run without the app: the same series and preprocessing, every
+parameter of the detector, the seed, and the selected metrics. It then says whether it finds the result shown in the
+demo. Its header pins the exact tsseg (the commit when the app installed it from Git) and its numerical dependencies:
+
+```bash
+uv run tsseg_run.py    # recreates the environment from the header
+python tsseg_run.py    # uses the packages already installed
+```
+
+The MoCap series ship with tsseg, so their script is a single file. Synthetic and uploaded series come with it in a
+zip, at full precision. Random detectors get a new seed at each run, listed with the parameters of the run. Results
+can still differ on another processor or platform for detectors that train a network.
 
 ## Online segmentation
 
@@ -175,7 +191,7 @@ The taxonomy is declared once, in the documentation of tsseg (`docs/_ext/tsseg_t
 python scripts/sync_taxonomy.py ../tsseg   # writes src/taxonomy_spec.json and assets/taxonomy/
 ```
 
-Capabilities (unsupervised or guided, multivariate, optional extra) are read at runtime from the estimator tags of the
+Capabilities (non-guided or guided, multivariate, optional extra) are read at runtime from the estimator tags of the
 installed tsseg. The figure of the Home tab, `assets/demo.svg`, is the one of the tsseg README.
 
 ## Development

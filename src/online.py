@@ -20,6 +20,7 @@ import pandas as pd
 
 from .algorithms import DetectorInfo, instantiate_detector
 from .data import TimeSeriesData
+from .snippet import with_seed
 
 RAW = "Raw values"
 CAUSAL = "Expanding z-score (causal)"
@@ -99,6 +100,7 @@ class OnlineSession:
             raise ValueError("Online replay requires a non-empty series of finite numeric values.")
         # A stream has no known final length. Never tune parameters using it.
         context = {"n_channels": signal.shape[1]}
+        params = with_seed(info.cls, params)
         detector = instantiate_detector(info.cls, params)
         from tsseg.algorithms.param_schema import validate_params
 
@@ -182,6 +184,12 @@ class OnlineSession:
             "task": "change_point_detection",
             "elapsed": self.elapsed,
             "online_events": self.event_frame().to_dict(orient="records"),
+            "replay": {
+                "cls": self.info.cls.__name__,
+                "params": self.params,
+                "channel": self.channel,
+                "normalization": self.normalization,
+            },
         }
 
 

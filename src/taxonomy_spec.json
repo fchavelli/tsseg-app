@@ -186,6 +186,21 @@
    "typical": false
   },
   {
+   "name": "MOSUM",
+   "cls": "MOSUMDetector",
+   "page": "mosum",
+   "search": "profile",
+   "row": "model",
+   "approach": "moving sums of the mean difference at several bandwidths, asymptotic critical value, localised pruning",
+   "ref": "Eichinger & Kirch (2018), Bernoulli; Cho & Kirch (2022), AISM",
+   "cx": "n log n",
+   "cx_html": "O(<i>n</i> log <i>n</i>)",
+   "deep": false,
+   "status": "tsseg",
+   "bench": false,
+   "typical": false
+  },
+  {
    "name": "mSSA-CPD",
    "cls": "MSSADetector",
    "page": "mssa",
@@ -378,6 +393,21 @@
    "deep": true,
    "status": "tsseg",
    "bench": true,
+   "typical": false
+  },
+  {
+   "name": "KL-CPD",
+   "cls": "KLCPDDetector",
+   "page": "klcpd",
+   "search": "profile",
+   "row": "learned",
+   "approach": "MMD with a recurrent kernel learned against a generator of future windows",
+   "ref": "Chang et al. (2019), ICLR",
+   "cx": "nl(d + l)",
+   "cx_html": "O(<i>n</i><i>ℓ</i>(<i>d</i> + <i>ℓ</i>))",
+   "deep": true,
+   "status": "tsseg",
+   "bench": false,
    "typical": false
   },
   {
@@ -606,21 +636,6 @@
    "typical": false
   },
   {
-   "name": "KCPD",
-   "cls": "KCPDDetector",
-   "page": "kcpd",
-   "search": "optimal",
-   "row": "distrib",
-   "approach": "kernel change point detection; use PELT or DynP with model=\"rbf\"",
-   "ref": "Arlot, Celisse & Harchaoui (2019), JMLR",
-   "cx": null,
-   "cx_html": null,
-   "deep": false,
-   "status": "deprecated",
-   "bench": false,
-   "typical": false
-  },
-  {
    "name": "BOCD",
    "cls": "BOCDDetector",
    "page": "bocd",
@@ -674,7 +689,7 @@
    "approach": "online: run length and model posterior over Bayesian (V)AR models, MAP",
    "ref": "Knoblauch & Damoulas (2018), ICML",
    "cx": "|M|Rk^3 n",
-   "cx_html": "O(<i>M</i><i>R</i><i>k</i><sup>3</sup> <i>n</i>)",
+   "cx_html": "O(|<i>M</i>|<i>R</i><i>k</i><sup>3</sup> <i>n</i>)",
    "deep": false,
    "status": "tsseg",
    "bench": false,
@@ -771,21 +786,6 @@
    "typical": false
   },
   {
-   "name": "HMM",
-   "cls": "HMMDetector",
-   "page": "hmm",
-   "search": "states",
-   "row": "model",
-   "approach": "univariate hidden Markov model; use Gaussian HMM",
-   "ref": "Rabiner (1989)",
-   "cx": null,
-   "cx_html": null,
-   "deep": false,
-   "status": "deprecated",
-   "bench": false,
-   "typical": false
-  },
-  {
    "name": "CLaP",
    "cls": "ClapDetector",
    "page": "clap",
@@ -859,41 +859,14 @@
    "status": "tsseg",
    "bench": false,
    "typical": false
-  },
-  {
-   "name": "PaTSS",
-   "cls": "PatssDetector",
-   "page": "patss",
-   "search": "cluster",
-   "row": "shapes",
-   "approach": "sequential patterns of SAX words, then clustering",
-   "ref": "Carpentier et al. (2024)",
-   "cx": null,
-   "cx_html": null,
-   "deep": false,
-   "status": "deprecated",
-   "bench": false,
-   "typical": false
   }
  ],
  "literature": [
-  {
-   "name": "MOSUM",
-   "search": "profile",
-   "row": "model",
-   "ref": "Eichinger & Kirch (2018)"
-  },
   {
    "name": "subspace ID",
    "search": "profile",
    "row": "model",
    "ref": "Kawahara et al. (2007)"
-  },
-  {
-   "name": "KL-CPD",
-   "search": "profile",
-   "row": "learned",
-   "ref": "Chang et al. (2019)"
   },
   {
    "name": "TGUH",
@@ -948,12 +921,6 @@
    "search": "optimal",
    "row": "model",
    "ref": "Frick et al. (2014)"
-  },
-  {
-   "name": "BOCPDMS",
-   "search": "bayes",
-   "row": "model",
-   "ref": "Knoblauch & Damoulas (2018)"
   },
   {
    "name": "PPM (bcp)",
@@ -1020,6 +987,12 @@
    "search": "cluster",
    "row": "shapes",
    "ref": "Sinn et al. (2013)"
+  },
+  {
+   "name": "PaTSS",
+   "search": "cluster",
+   "row": "shapes",
+   "ref": "Carpentier et al. (2024)"
   }
  ],
  "excluded": [

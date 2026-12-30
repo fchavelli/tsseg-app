@@ -31,8 +31,9 @@ from .online import (
     stream_payload,
 )
 from .params import get_param_info
+from .snippet import python_script, write_download
 from .utils import parse_user_value
-from .workbench_ui import rail_step_html
+from .workbench_ui import SCRIPT_LABEL, rail_step_html
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ PLAYER_HTML = """
   <div class="tsp-lower">
     <section class="tsp-card tsp-log">
       <div class="tsp-card-head"><b>Alarms</b><i class="tsp-count">0</i>
+        <button class="tsp-link tsp-script" type="button" disabled>Python script</button>
         <button class="tsp-link tsp-csv" type="button" disabled>Download CSV</button></div>
       <div class="tsp-rows" role="table" aria-label="Alarms raised so far, newest first">
         <div class="tsp-row tsp-row-head" role="row">
@@ -180,6 +182,11 @@ def channel_choices(data, info) -> tuple[list[tuple[str, str]], str | None]:
     return choices, "0"
 
 
+def stream_form(data, name, channel) -> tuple[str | None, int]:
+    """What the parameter fields depend on: the detector and its number of channels."""
+    return name, data.n_dims if data is not None and channel == "all" else 1
+
+
 def _deadline(value) -> int:
     try:
         return max(1, int(value))
@@ -201,6 +208,7 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
 
     with gr.Tab("Online", id="tab_online"):
         session_state = gr.State(None)
+        form = gr.State((None, 1))  # what the parameter fields show: see stream_form
         gr.HTML(
             tab_head_html(
                 "Streaming · Change point detection",
@@ -271,15 +279,17 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
                     series=None,
                     stream=None,
                 )
+                script_file = gr.File(label=SCRIPT_LABEL, visible=False)
 
         # ------------------------------------------------------------ resets
         def reset(data, name, selected_channel, preprocessing, with_series):
             """A new configuration: nothing computed, the player goes back to the start."""
             info = online.get(name)
             stream = stream_payload(None, new_token(), "idle", **describe(info, data, selected_channel, preprocessing))
+            hidden = gr.update(value=None, visible=False)  # the script repeats the previous replay
             if with_series:
-                return None, gr.HTML(series=series_payload(data, selected_channel or "0"), stream=stream)
-            return None, gr.HTML(stream=stream)
+                return None, gr.HTML(series=series_payload(data, selected_channel or "0"), stream=stream), hidden
+            return None, gr.HTML(stream=stream), hidden
 
         def reset_all(data, name, selected_channel, preprocessing):
             return reset(data, name, selected_channel, preprocessing, True)
@@ -291,30 +301,33 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
             info = online.get(name)
             options, fallback = channel_choices(data, info)
             value = selected_channel if selected_channel in [v for _, v in options] else fallback
-            return source_card_html(data), gr.update(choices=options, value=value)
+            return source_card_html(data), gr.update(choices=options, value=value), stream_form(data, name, value)
 
         config = [data_state, detector, channel, normalization]
         replay = [session_state, player]
+        after_reset = [*replay, script_file]
         for trigger in (data_state.change, detector.change):
             trigger(
-                update_source, inputs=[data_state, detector, channel], outputs=[source_card, channel], **quiet
-            ).then(reset_all, inputs=config, outputs=replay, **quiet)
+                update_source, inputs=[data_state, detector, channel], outputs=[source_card, channel, form], **quiet
+            ).then(reset_all, inputs=config, outputs=after_reset, **quiet)
         detector.change(
             lambda name: online_meta_html(online.get(name)), inputs=detector, outputs=detector_meta, **quiet
         )
-        channel.input(reset_all, inputs=config, outputs=replay, **quiet)
+        channel.input(reset_all, inputs=config, outputs=after_reset, **quiet)
+        channel.input(stream_form, inputs=[data_state, detector, channel], outputs=form, **quiet)
         normalization.input(lambda value: NORMALIZATION_NOTES[value], inputs=normalization, outputs=normalization_note)
-        normalization.input(reset_stream, inputs=config, outputs=replay, **quiet)
+        normalization.input(reset_stream, inputs=config, outputs=after_reset, **quiet)
 
         # ------------------------------------------------------------ detector
         with params_area:
-
-            @gr.render(inputs=[detector, data_state, channel], show_progress="hidden")
-            def render_online_params(name, data, selected_channel):
+            # Not from the channel menu: a new series would send its previous value, which the
+            # updated menu refuses ("all" for a single channel), and leave the player stuck
+            @gr.render(inputs=form, show_progress="hidden")
+            def render_online_params(current):
+                name, channels = current
                 if name not in online:
                     return
                 info = online[name]
-                channels = data.n_dims if data is not None and selected_channel == "all" else 1
                 params = get_param_info(info.cls, data_ctx={"n_channels": channels})
                 if name in DETECTOR_NOTES:
                     gr.Markdown(DETECTOR_NOTES[name], elem_classes="ts-rail-msg")
@@ -398,7 +411,7 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
                     **quiet,
                 )
                 for component in components:
-                    component.input(reset_stream, inputs=config, outputs=replay, cancels=[compute_event], **quiet)
+                    component.input(reset_stream, inputs=config, outputs=after_reset, cancels=[compute_event], **quiet)
 
         # ------------------------------------------------------------ after a replay
         def rescore(evt: gr.EventData, session):
@@ -432,6 +445,17 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
             stream["evaluation"] = evaluation_payload(session, _deadline(request.get("deadline")))
             return runs + [run], gr.HTML(stream=stream)
 
+        def export_script(evt: gr.EventData, session, data):
+            request = _request(evt)
+            if request.get("action") != "script":
+                return gr.skip()
+            if session is None or session.data is not data or session.token != request.get("token"):
+                gr.Info("Replay the current series to the end first.")
+                return gr.skip()
+            script = python_script(data, session.comparison_run(), max_delay=_deadline(request.get("deadline")))
+            return gr.update(value=write_download(data, script), visible=True)
+
+        player.select(export_script, inputs=[session_state, data_state], outputs=script_file, **quiet)
         player.submit(rescore, inputs=[session_state], outputs=player, **quiet)
         add_event = player.select(
             add_online, inputs=[session_state, data_state, runs_state], outputs=[runs_state, player], **quiet
