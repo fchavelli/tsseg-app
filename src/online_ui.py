@@ -195,7 +195,7 @@ def outcome_note(session, data, runs, deadline=None) -> str:
     if twin is not None and len(session.events):
         notes.append(f"Exactly the alarms of run {twin + 1}: the change of parameters had no effect on this series.")
     elif not len(session.events):
-        notes.append("No alarm on this series: lower the threshold or shorten the windows.")
+        notes.append("No alarm on this series: try a lower threshold or threshold_factor, or shorter windows.")
     if deadline is not None and len(session.events):
         latency = float(np.median(session.events["detection_time"] - session.events["position"]))
         if latency > deadline:
