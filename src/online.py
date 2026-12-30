@@ -1,17 +1,18 @@
 """Session-local streaming replay, independent of Gradio.
 
 Only ``update`` receives data. Block boundaries do not change detector
-timestamps, normalization, or the event log (any split of a stream into
-blocks emits the same events), so the server ingests the stream as fast as it
+timestamps or the event log (any split of a stream into blocks emits the same
+events), so the server ingests the stream as fast as it
 can and the browser plays it back: the player reveals each sample and raises
 each alarm at its detection time. No batch finalization is used.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
-import uuid
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass
 from time import perf_counter
 from typing import Any
 
@@ -22,8 +23,6 @@ from .algorithms import DetectorInfo, instantiate_detector
 from .data import TimeSeriesData
 from .snippet import with_seed
 
-RAW = "Raw values"
-CAUSAL = "Expanding z-score (causal)"
 EVENT_COLUMNS = ["position", "detection_time", "latency", "score"]
 # Above this length the player gets a min/max envelope instead of every sample
 DISPLAY_POINTS = 8000
@@ -41,29 +40,6 @@ SCORE_ROWS = [
 
 
 @dataclass
-class CausalNormalizer:
-    """Welford statistics updated with each point, including the current one."""
-
-    n: int = 0
-    mean: np.ndarray | None = None
-    m2: np.ndarray | None = None
-
-    def transform(self, block: np.ndarray) -> np.ndarray:
-        result = np.empty_like(block, dtype=float)
-        for i, point in enumerate(block):
-            if self.mean is None:
-                self.mean = np.zeros_like(point, dtype=float)
-                self.m2 = np.zeros_like(point, dtype=float)
-            self.n += 1
-            delta = point - self.mean
-            self.mean += delta / self.n
-            self.m2 += delta * (point - self.mean)
-            scale = np.sqrt(np.maximum(self.m2 / self.n, 0))
-            result[i] = (point - self.mean) / np.where(scale > 1e-12, scale, 1.0)
-        return result
-
-
-@dataclass
 class OnlineSession:
     """One user's detector and replay cursor; never shared between sessions."""
 
@@ -72,22 +48,19 @@ class OnlineSession:
     detector: Any
     params: dict
     channel: str
-    normalization: str
     signal: np.ndarray
-    normalizer: CausalNormalizer = field(default_factory=CausalNormalizer)
     cursor: int = 0
     elapsed: float = 0.0
     error: str = ""
-    token: str = ""
+    token: int = 0
+    changed: dict | None = None  # parameters that differ from what the demo starts with
 
     @classmethod
-    def create(cls, data, info, params, channel="all", normalization=RAW):
+    def create(cls, data, info, params, channel="all"):
         if data is None:
-            raise ValueError("Pick a series in the Workbench, or try the online example from Home.")
+            raise ValueError("Pick a series first.")
         if not info.is_online or not info.tags.get("fit_is_empty", False):
             raise ValueError("This detector does not support replay without a separate training series.")
-        if normalization not in (RAW, CAUSAL):
-            raise ValueError("Choose a supported normalization method.")
         signal = data.signal
         if channel != "all":
             index = int(channel)
@@ -107,7 +80,7 @@ class OnlineSession:
         errors = validate_params(detector, data_ctx=context)
         if errors:
             raise ValueError("; ".join(errors))
-        return cls(data, info, detector, params, str(channel), normalization, signal)
+        return cls(data, info, detector, params, str(channel), signal)
 
     @property
     def complete(self) -> bool:
@@ -128,8 +101,6 @@ class OnlineSession:
         start = perf_counter()
         try:
             block = self.signal[self.cursor : stop].astype(float, copy=True)
-            if self.normalization == CAUSAL:
-                block = self.normalizer.transform(block)
             self.detector.update(block, axis=0)
             self.cursor = stop
         except Exception as exc:
@@ -171,26 +142,33 @@ class OnlineSession:
 
     def comparison_run(self) -> dict:
         if not self.complete or self.error:
-            raise ValueError("Finish the replay before adding it to the Workbench runs.")
+            raise ValueError("Finish the replay before adding it to the runs.")
+        changed = dict(self.changed or {})
+        if self.channel != "all" and self.data.n_dims > 1:
+            changed["channel"] = self.channel
         return {
             "name": f"{self.info.display_name or self.info.name} · online",
             "params": {
                 **{k: str(v) for k, v in self.params.items()},
                 "channel": self.channel,
-                "normalization": self.normalization,
             },
+            "changed": changed,
             "pred_states": None,
             "pred_cps": self.events["position"].astype(int).tolist(),
             "task": "change_point_detection",
             "elapsed": self.elapsed,
             "online_events": self.event_frame().to_dict(orient="records"),
-            "replay": {
-                "cls": self.info.cls.__name__,
-                "params": self.params,
-                "channel": self.channel,
-                "normalization": self.normalization,
-            },
+            "replay": self.replay(),
         }
+
+    def replay(self) -> dict:
+        """What identifies this replay among the runs."""
+        return {"cls": self.info.cls.__name__, "params": self.params, "channel": self.channel}
+
+    def threshold(self) -> float | None:
+        """Threshold in use, when the detector sets it itself on the first points."""
+        value = getattr(self.detector, "threshold_", None)
+        return float(value) if value is not None and np.ndim(value) == 0 and np.isfinite(value) else None
 
 
 # ============================================================================
@@ -198,9 +176,37 @@ class OnlineSession:
 # ============================================================================
 
 
-def new_token() -> str:
-    """Name of one configuration of the replay (series, channels, detector, parameters)."""
-    return uuid.uuid4().hex[:12]
+_tokens = itertools.count(int(time.time() * 1000))
+
+
+def new_token() -> int:
+    """Number of one replay. They increase: the player ignores what an earlier one still sends."""
+    return next(_tokens)
+
+
+def default_deadline(data: TimeSeriesData | None) -> int:
+    """A fifth of the median true segment, in round points: a delay that is short for this series."""
+    if data is None or not data.has_ground_truth or not data.change_points:
+        return DEFAULT_DEADLINE
+    segment = float(np.median(np.diff([0, *data.change_points, data.length])))
+    return max(10, int(round(segment / 50)) * 10)
+
+
+def same_replay(run: dict, replay: dict) -> bool:
+    """Whether a run is this detector, on these channels, with these parameters."""
+    return (run.get("replay") or {}) == replay
+
+
+def same_alarms(events: np.ndarray, runs: list[dict], replay: dict) -> int | None:
+    """Last run of this detector on these channels with other parameters, if it raised exactly these alarms."""
+    now = [(int(e["position"]), int(e["detection_time"])) for e in events]
+    for i in range(len(runs) - 1, -1, -1):
+        other = runs[i].get("replay") or {}
+        if (other.get("cls"), other.get("channel")) != (replay["cls"], replay["channel"]) or other == replay:
+            continue
+        rows = runs[i].get("online_events") or []
+        return i if [(int(r["position"]), int(r["detection_time"])) for r in rows] == now else None
+    return None
 
 
 def _compact(values: np.ndarray) -> list:
@@ -248,6 +254,7 @@ def series_payload(data: TimeSeriesData | None, channel: str = "all") -> dict | 
         "lo": [_compact(row) for row in lo],
         "hi": None if hi is None else [_compact(row) for row in hi],
         "truth": [int(c) for c in data.change_points or []] if data.has_ground_truth else None,
+        "deadline": default_deadline(data),
     }
 
 
@@ -274,16 +281,18 @@ def evaluation_payload(session: OnlineSession, deadline: int) -> dict:
 
 def stream_payload(
     session: OnlineSession | None,
-    token: str,
+    token: int,
     status: str,
     *,
     message: str = "",
     title: str = "",
     subtitle: str = "",
+    params: str = "",
+    note: str = "",
+    autoplay: bool = False,
     evaluation: dict | None = None,
-    added: bool = False,
 ) -> dict:
-    """State of a replay: ``idle`` (nothing computed), ``computing``, ``done`` or ``error``.
+    """State of a replay: ``idle`` (nothing computed), ``computing``, ``done``, ``stopped`` or ``error``.
 
     ``events`` holds ``[position, detection_time, score]`` for every alarm
     raised by the samples ingested so far (``frontier`` of them).
@@ -308,6 +317,8 @@ def stream_payload(
         "message": message,
         "title": title,
         "subtitle": subtitle,
+        "params": params,
+        "note": note,
+        "autoplay": autoplay,
         "evaluation": evaluation,
-        "added": added,
     }

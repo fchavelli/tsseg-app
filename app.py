@@ -24,11 +24,11 @@ from src.home import (
     tab_head_html,
 )
 from src.metrics import get_metrics_for_task
-from src.online_ui import mount_online_tab
 from src.params import build_data_context
 from src.style import APP_CSS, APP_THEME, build_head, taxonomy_css
 from src.taxonomy import taxonomy_html
 from src.workbench_ui import (
+    ONLINE,
     TASK_LABELS,
     detector_meta_html,
     mount_workbench_tab,
@@ -96,14 +96,9 @@ def create_app() -> gr.Blocks:
                 )
 
             # ==================================================================
-            # WORKBENCH: series, detector, runs and scores on one screen
+            # WORKBENCH: series, detector (batch or online), runs and scores on one screen
             # ==================================================================
             workbench = mount_workbench_tab(data_state, data_ctx_state, runs_state, all_detectors)
-
-            # ==================================================================
-            # ONLINE
-            # ==================================================================
-            online = mount_online_tab(data_state, runs_state, all_detectors)
 
             # ==================================================================
             # TAXONOMY, TUTORIAL, ABOUT
@@ -213,14 +208,8 @@ def create_app() -> gr.Blocks:
             controls.synth_seed,
         ]
         online_btn.click(load_online_example, outputs=example_outputs).then(**workbench.refresh).then(
-            lambda: gr.Tabs(selected="tab_online"), outputs=tabs
+            lambda: (gr.Tabs(selected="tab_workbench"), ONLINE), outputs=[tabs, controls.mode]
         )
-
-        # -- Online tab: its series is the Workbench's --
-        online.load_example.click(load_online_example, outputs=example_outputs).then(**workbench.refresh)
-        online.change_series.click(lambda: gr.Tabs(selected="tab_workbench"), outputs=tabs)
-        # A completed replay joins the runs of the workbench
-        online.add_event.then(**workbench.refresh)
 
     return app
 

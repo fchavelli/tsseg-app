@@ -170,7 +170,8 @@ class TestAlgorithms:
         buttons = [c["props"] for c in ui.config["components"] if c["type"] == "button"]
         # Built with the rail, not inside the parameter render: on screen before any render
         run = [b for b in buttons if "run-btn" in (b.get("elem_classes") or [])]
-        assert [b.get("value") for b in run] == [run_button_label(first)]
+        assert run[0].get("value") == run_button_label(first)
+        assert len(run) == 2  # the second one runs the online detector
         assert run_button_label(detectors["Pelt"]) == "Run PELT  ▶"
         assert run_button_label(None) == "Run  ▶"
 

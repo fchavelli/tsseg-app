@@ -3,7 +3,9 @@
 The series stays on screen. A rail on the left holds the controls (the series,
 then the detector and its parameters); the canvas on the right shows the
 series with one segmentation track per run under it, and the runs table
-scores each run against the ground truth as soon as it finishes.
+scores each run against the ground truth as soon as it finishes. The Online
+mode keeps the series and the runs, and replaces the canvas by a player that
+replays the series as a stream (``src/online_ui.py``).
 """
 
 from __future__ import annotations
@@ -57,6 +59,7 @@ TASK_LABELS = {
     "Change Point Detection": "change_point_detection",
     "State Detection": "state_detection",
 }
+ONLINE = "Online"  # third mode of the detector step, next to the two tasks
 MAX_EXECUTION_TIME = 300  # seconds
 MAX_RUNS = 20
 SCRIPT_LABEL = "Python script that repeats the run"
@@ -94,7 +97,7 @@ def detector_choices(task_label: str) -> list[tuple[str, str]]:
     """Display labels and detector names of the menu of a task.
 
     The change point menu also lists the state detectors, marked ``[SD]``:
-    a change of state is a change point. Online detectors have their own tab.
+    a change of state is a change point. Online detectors have their own mode.
     """
     task = TASK_LABELS.get(task_label, "change_point_detection")
     detectors = get_detectors_by_type(task)
@@ -363,8 +366,23 @@ def runs_head_html(data, runs) -> str:
 # ============================================================================
 
 
+def mode_classes(shown: bool) -> list[str]:
+    return ["ts-mode"] if shown else ["ts-mode", "ts-off"]
+
+
+def show_mode(mode):
+    """Batch controls and canvas, or online controls and player.
+
+    The other half is only hidden by its class: a replay is still there when one comes back to it.
+    """
+    batch, online = (gr.update(elem_classes=mode_classes(shown)) for shown in (mode != ONLINE, mode == ONLINE))
+    return batch, batch, online, online
+
+
 def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> SimpleNamespace:
     """Mount the Workbench inside the app's Tabs; return what the rest of the app wires to."""
+    from .online_ui import online_player, online_rail, wire_online
+
     with gr.Tab("Workbench", id="tab_workbench"):
         with gr.Row(equal_height=False, elem_classes="ts-wb"):
             # ------------------------------------------------------------ rail
@@ -435,7 +453,11 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                 with gr.Row(elem_classes="ts-rail-head"):
                     gr.HTML(rail_step_html(2, "Detector"), apply_default_css=False, elem_classes="ts-html")
                     task_selector = gr.Radio(
-                        choices=[("Change points", "Change Point Detection"), ("States", "State Detection")],
+                        choices=[
+                            ("Changes", "Change Point Detection"),
+                            ("States", "State Detection"),
+                            ("Online", ONLINE),
+                        ],
                         value="Change Point Detection",
                         show_label=False,
                         container=False,
@@ -443,45 +465,53 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
                     )
                 first = detector_choices("Change Point Detection")
                 first_info = detectors.get(first[0][1]) if first else None
-                with gr.Group(elem_classes="ts-rail-card"):
-                    detector_dropdown = gr.Dropdown(
-                        choices=first,
-                        value=first[0][1] if first else None,
-                        label="Detector",
-                        show_label=False,
-                        interactive=True,
-                    )
-                    detector_meta = gr.HTML(
-                        detector_meta_html(first_info),
-                        apply_default_css=False,
-                        elem_classes=["detector-meta", "ts-html"],
-                    )
-                # Outside the parameters, right under the menu: the button is on screen
-                # as soon as a detector is picked, and stays at the top of the rail
-                # while the parameters scroll under it.
-                with gr.Column(elem_classes="ts-run-bar"):
-                    run_btn = gr.Button(
-                        run_button_label(first_info),
-                        variant="primary",
-                        elem_classes="run-btn",
-                    )
-                    feedback = gr.Markdown("", elem_classes="ts-rail-msg")
-                params_area = gr.Column(elem_classes="ts-params")
+                with gr.Column(elem_classes=mode_classes(True)) as batch_controls:
+                    with gr.Group(elem_classes="ts-rail-card"):
+                        detector_dropdown = gr.Dropdown(
+                            choices=first,
+                            value=first[0][1] if first else None,
+                            label="Detector",
+                            show_label=False,
+                            interactive=True,
+                        )
+                        detector_meta = gr.HTML(
+                            detector_meta_html(first_info),
+                            apply_default_css=False,
+                            elem_classes=["detector-meta", "ts-html"],
+                        )
+                    # Outside the parameters, right under the menu: the button is on screen
+                    # as soon as a detector is picked, and stays at the top of the rail
+                    # while the parameters scroll under it.
+                    with gr.Column(elem_classes="ts-run-bar"):
+                        run_btn = gr.Button(
+                            run_button_label(first_info),
+                            variant="primary",
+                            elem_classes="run-btn",
+                        )
+                        feedback = gr.Markdown("", elem_classes="ts-rail-msg")
+                    params_area = gr.Column(elem_classes="ts-params")
+                with gr.Column(elem_classes=mode_classes(False)) as online_controls:
+                    online = online_rail(detectors)
 
             # ------------------------------------------------------------ canvas
             with gr.Column(scale=1, min_width=480, elem_classes="ts-main"):
-                with gr.Row(equal_height=True, elem_classes="ts-canvas-bar"):
-                    canvas_head = gr.HTML(series_summary_html(None), apply_default_css=False, elem_classes="ts-html")
-                    band = gr.Dropdown(
-                        choices=[("Ground truth", TRUTH)],
-                        value=TRUTH,
-                        label="Series coloured by",
-                        scale=0,
-                        min_width=230,
-                        interactive=True,
-                        elem_classes="ts-band",
-                    )
-                canvas = gr.Plot(show_label=False, elem_classes="ts-canvas")
+                with gr.Column(elem_classes=mode_classes(True)) as batch_canvas:
+                    with gr.Row(equal_height=True, elem_classes="ts-canvas-bar"):
+                        canvas_head = gr.HTML(
+                            series_summary_html(None), apply_default_css=False, elem_classes="ts-html"
+                        )
+                        band = gr.Dropdown(
+                            choices=[("Ground truth", TRUTH)],
+                            value=TRUTH,
+                            label="Series coloured by",
+                            scale=0,
+                            min_width=230,
+                            interactive=True,
+                            elem_classes="ts-band",
+                        )
+                    canvas = gr.Plot(show_label=False, elem_classes="ts-canvas")
+                with gr.Column(elem_classes=mode_classes(False)) as online_canvas:
+                    replay = online_player()
 
                 with gr.Row(equal_height=True, elem_classes="ts-runs-bar"):
                     runs_head = gr.HTML(runs_head_html(None, []), apply_default_css=False, elem_classes="ts-html")
@@ -684,10 +714,15 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
 
         # ------------------------------------------------------------ detector
         def update_detectors(task_label):
+            if task_label == ONLINE:
+                return gr.skip()
             choices = detector_choices(task_label)
             return gr.update(choices=choices, value=choices[0][1] if choices else None)
 
+        mode_outputs = [batch_controls, batch_canvas, online_controls, online_canvas]
         task_selector.input(update_detectors, inputs=[task_selector], outputs=[detector_dropdown])
+        task_selector.change(show_mode, inputs=task_selector, outputs=mode_outputs, show_progress="hidden")
+        wire_online(online, replay, data_state, runs_state, after, MAX_RUNS)
         detector_dropdown.change(
             lambda name: (run_button_label(detectors.get(name)), "", detector_meta_html(detectors.get(name))),
             inputs=[detector_dropdown],
@@ -695,8 +730,8 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
         )
 
         with params_area:
-
-            @gr.render(inputs=[detector_dropdown, data_ctx_state], show_progress="hidden")
+            # One at a time: overlapping renders would each keep their listeners, and Run would start twice
+            @gr.render(inputs=[detector_dropdown, data_ctx_state], show_progress="hidden", concurrency_limit=1)
             def render_params(detector_name, data_ctx):
                 if not detector_name or detector_name not in detectors:
                     gr.Markdown("*Pick a detector.*")
@@ -839,5 +874,6 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
             synth_noise=synth_noise,
             synth_recurring=synth_recurring,
             synth_seed=synth_seed,
+            mode=task_selector,
         ),
     )

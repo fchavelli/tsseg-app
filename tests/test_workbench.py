@@ -145,3 +145,22 @@ def test_form_of_the_online_parameters():
     assert stream_form(series, "MSSA", "all") == ("MSSA", 4)
     assert stream_form(series, "MSSA", "2") == ("MSSA", 1)
     assert stream_form(None, "MSSA", None) == ("MSSA", 1)
+
+
+def test_online_is_a_mode_of_the_workbench(ui):
+    from src.workbench_ui import ONLINE, show_mode
+
+    # hidden, not removed: a replay is still there when one comes back to it
+    assert ["ts-off" in u["elem_classes"] for u in show_mode(ONLINE)] == [True, True, False, False]
+    assert ["ts-off" in u["elem_classes"] for u in show_mode("State Detection")] == [False, False, True, True]
+    labels = [getattr(block, "label", None) for block in ui.blocks.values() if type(block).__name__ == "Tab"]
+    assert "Workbench" in labels and "Online" not in labels
+    buttons = [block.value for block in ui.blocks.values() if type(block).__name__ == "Button"]
+    assert any(str(value).startswith("Stop") for value in buttons)
+
+
+def test_parameter_panels_render_one_at_a_time(ui):
+    # Two overlapping renders would each keep their listeners: one click on Run, two runs
+    renders = [fn for fn in ui.fns.values() if fn.renderable is not None]
+    assert len(renders) == 2
+    assert {fn.concurrency_limit for fn in renders} == {1}

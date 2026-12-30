@@ -12,7 +12,7 @@ import pytest
 
 from src.algorithms import get_all_detectors
 from src.data import TimeSeriesData, generate_synthetic_series, load_csv, load_mocap_dataset
-from src.online import CAUSAL, RAW, OnlineSession
+from src.online import OnlineSession
 from src.scoring import score_runs
 from src.snippet import python_script, with_seed, write_download
 from src.workbench_ui import make_run
@@ -66,10 +66,8 @@ def test_script_repeats_a_workbench_run(name, params, detectors, series, tmp_pat
     assert {k: printed_scores(text)[k] for k in shown} == pytest.approx(shown, abs=1e-4)
 
 
-@pytest.mark.parametrize("normalization", [RAW, CAUSAL])
-def test_script_repeats_a_replay(normalization, detectors, series, tmp_path):
-    params = {"n_calibration": 0, "sigma": 0.1 if normalization == RAW else 1.0}
-    session = OnlineSession.create(series, detectors["FOCuS"], params, "1", normalization)
+def test_script_repeats_a_replay(detectors, series, tmp_path):
+    session = OnlineSession.create(series, detectors["FOCuS"], {"n_calibration": 0, "sigma": 0.1}, "1")
     while not session.complete:
         session.advance(37)
     assert len(session.events)

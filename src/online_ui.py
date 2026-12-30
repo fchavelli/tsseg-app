@@ -1,13 +1,14 @@
-"""The Online tab: replay the Workbench series as a stream, alarm by alarm.
+"""The Online mode of the Workbench: replay the series as a stream, alarm by alarm.
 
-A rail on the left holds the stream (the Workbench series, its channels and
-preprocessing) and the detector with its parameters. The player on the right
-is a gr.HTML driven by ``assets/online_player.js``: the server runs the
-detector over the stream, block after block, each block holding only arriving
-samples; the browser plays the replay back, revealing each sample and raising
-each alarm once the stream reaches its detection time. Play, pause, seek and
-speed stay in the browser, so playback is smooth and never waits for the
-server.
+``online_rail`` puts the controls in the rail of the Workbench (detector,
+channels, Run and Stop, parameters), ``online_player`` the player on its canvas,
+and ``wire_online`` connects them. The player is a gr.HTML driven by
+``assets/online_player.js``: the server runs the detector over the stream, block
+after block, each block holding only arriving samples; the browser plays the
+replay back, revealing each sample and raising each alarm once the stream
+reaches its detection time. Pause, seek and speed stay in the browser, so
+playback is smooth and never waits for the server. A finished replay joins the
+runs, like any other run of the Workbench.
 """
 
 from __future__ import annotations
@@ -19,50 +20,36 @@ from types import SimpleNamespace
 
 import gradio as gr
 
-from .home import tab_head_html
 from .online import (
-    CAUSAL,
     DEFAULT_DEADLINE,
-    RAW,
     OnlineSession,
+    default_deadline,
     evaluation_payload,
     new_token,
+    same_alarms,
+    same_replay,
     series_payload,
     stream_payload,
 )
+from .online_presets import apply_preset, preset
 from .params import get_param_info
+from .scoring import format_params
 from .snippet import python_script, write_download
 from .utils import parse_user_value
-from .workbench_ui import SCRIPT_LABEL, rail_step_html
 
 logger = logging.getLogger(__name__)
 
 PLAYER_JS = (Path(__file__).resolve().parent.parent / "assets" / "online_player.js").read_text(encoding="utf-8")
-MAX_RUNS = 20
 COMPUTE_SLICE = 0.25  # seconds of detector work between two updates of the player
-# First available detector of this list is selected on arrival: MSSA gives a
-# few sensible alarms on the sample dataset with its defaults, FOCuS hundreds.
-PREFERRED_DETECTORS = ["MSSA", "FOCuS"]
-DETECTOR_NOTES = {
-    "FOCuS": "FOCuS detects changes in mean. Set `sigma` to the noise standard deviation on the input scale: "
-    "with raw MoCap values, the default raises hundreds of alarms.",
-    "BOCDOnline": "BOCD models independent Gaussian channels. Its memory grows with the stream length.",
-    "ChangeFinderOnline": "ChangeFinder initializes two autoregressive models before alarm scoring begins.",
-    "ClaSS": "ClaSS waits for `n_warmup` samples (default: 10,000). Reduce it for short replays. "
-    "The first update can take longer while compiled code initializes.",
-    "FLOSS": "FLOSS waits for a full `sliding_window_size` (default: 10,000). Reduce it for short replays. "
-    "The first full window can take longer while compiled code initializes.",
-}
+# First available detector of this list is selected on arrival
+PREFERRED_DETECTORS = ["GridCP", "FOCuS"]
 MEMORY_HELP = {
     "constant": "The detector keeps a fixed amount of state.",
     "window": "The state is bounded by a sliding window.",
     "growing": "The state grows with the number of samples seen.",
 }
-NORMALIZATION_NOTES = {
-    RAW: "The detector gets the values as they are.",
-    CAUSAL: "Each sample is standardised with the mean and spread of the samples seen so far; this can "
-    "attenuate sustained changes. The player shows raw values.",
-}
+SCRIPT_LABEL = "Python script that repeats the replay"
+CHANGED = "Parameters changed: **run again** to apply them. The replay on screen used the former ones."
 
 PLAYER_HTML = """
 <div class="tsp" tabindex="-1">
@@ -88,6 +75,10 @@ PLAYER_HTML = """
     <button class="tsp-btn tsp-next" type="button" aria-label="Next alarm" title="Jump to the next alarm (n)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 5.5v13L14 12zM16 5.5h2.6v13H16z"/></svg>
     </button>
+    <button class="tsp-btn tsp-end" type="button" aria-label="Show the end" title="Show all the alarms (e)">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 5.5v13L11 12zM11.5 5.5v13l7-6.5zM18.6 5.5h2v13h-2z"/></svg>
+    </button>
     <button class="tsp-btn tsp-restart" type="button" aria-label="Back to the start" title="Back to the start">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M12 5a7 7 0 1 1-6.6 9.3l1.9-.6A5 5 0 1 0 12 7v2.6L7.6 6 12 2.4z"/></svg>
@@ -101,6 +92,8 @@ PLAYER_HTML = """
       <option value="2">2×</option><option value="4">4×</option>
     </select>
   </div>
+  <div class="tsp-used" hidden><b>Parameters used</b><span class="tsp-params"></span></div>
+  <div class="tsp-note" hidden></div>
   <div class="tsp-status" aria-live="polite"><b class="tsp-state">Ready</b><span class="tsp-msg"></span></div>
   <div class="tsp-lower">
     <section class="tsp-card tsp-log">
@@ -120,25 +113,10 @@ PLAYER_HTML = """
         <label>Deadline D <input class="tsp-deadline" type="number" min="1" step="1" value="50"> points</label></div>
       <div class="tsp-kpis"></div>
       <p class="tsp-score-note"></p>
-      <button class="tsp-add" type="button" disabled>Add to the Workbench runs</button>
     </section>
   </div>
 </div>
 """.replace('value="50"', f'value="{DEFAULT_DEADLINE}"')
-
-
-def source_card_html(data) -> str:
-    """The series the replay streams, as the Workbench holds it."""
-    if data is None:
-        return '<div class="ts-src-card"><b>No series yet</b><span>Pick one in the Workbench.</span></div>'
-    unit = "channel" if data.n_dims == 1 else "channels"
-    facts = [f"{data.length:,} samples", f"{data.n_dims} {unit}"]
-    if data.has_ground_truth:
-        k = len(data.change_points or [])
-        facts.append(f"{k} true change{'s' if k != 1 else ''}")
-    else:
-        facts.append("no labels")
-    return f'<div class="ts-src-card"><b>{escape(data.name)}</b><span>{" · ".join(facts)}</span></div>'
 
 
 def online_meta_html(info) -> str:
@@ -158,33 +136,66 @@ def online_meta_html(info) -> str:
     return f'<div class="ts-meta">{"".join(parts)}</div>'
 
 
-def describe(info, data, channel, normalization) -> dict:
-    """Title and subtitle of the player for one configuration."""
-    if info is None:
-        return {"title": "Online replay", "subtitle": data.name if data is not None else ""}
+def channel_name(data, channel) -> str:
     if data is None:
-        return {"title": info.display_name or info.name, "subtitle": ""}
-    channels = f"all {data.n_dims} channels" if channel == "all" and data.n_dims > 1 else f"channel {channel}"
-    if channel == "all" and data.n_dims == 1:
-        channels = "1 channel"
-    scale = "raw values" if normalization == RAW else "causal z-score"
-    return {"title": info.display_name or info.name, "subtitle": f"{data.name} · {channels} · {scale}"}
+        return ""
+    if channel == "all":
+        return "1 channel" if data.n_dims == 1 else f"all {data.n_dims} channels"
+    return f"channel {channel}"
+
+
+def describe(info, data, channel) -> dict:
+    """Title and subtitle of the player for one configuration."""
+    title = "Online replay" if info is None else info.display_name or info.name
+    if data is None:
+        return {"title": title, "subtitle": ""}
+    return {"title": title, "subtitle": f"{data.name} · {channel_name(data, channel)}"}
 
 
 def channel_choices(data, info) -> tuple[list[tuple[str, str]], str | None]:
-    """Channels a detector can stream from a series, and the default choice."""
+    """Channels a detector can stream from a series, and the default choice: all of them."""
     if data is None:
         return [], None
     choices = [(f"Channel {i}", str(i)) for i in range(data.n_dims)]
     if data.n_dims > 1 and info is not None and info.tags.get("capability:multivariate", False):
         choices.insert(0, (f"All {data.n_dims} channels", "all"))
         return choices, "all"
-    return choices, "0"
+    return choices, str(min(int(preset(info.name).get("channel", 0)) if info is not None else 0, data.n_dims - 1))
 
 
 def stream_form(data, name, channel) -> tuple[str | None, int]:
     """What the parameter fields depend on: the detector and its number of channels."""
     return name, data.n_dims if data is not None and channel == "all" else 1
+
+
+def changed_params(params: list[dict], values: dict) -> dict:
+    """Parameters that differ from the values the fields start with."""
+    return {p["name"]: values[p["name"]] for p in params if values[p["name"]] != p["default"]}
+
+
+def used_text(changed: dict | None) -> str:
+    return format_params(changed, limit=400) if changed else "all as the demo starts them"
+
+
+def outcome_note(session, data, runs) -> str:
+    """What the parameters did: the threshold in use, and whether anything changed since the last run."""
+    notes = []
+    threshold, asked = session.threshold(), session.params.get("threshold")
+    if threshold is not None:
+        text = f"Threshold in use: {threshold:.4g}"
+        if isinstance(asked, (int, float)) and asked < threshold * (1 - 1e-9):
+            text += f", set on the first points of this stream and above the {asked:g} asked for"
+        notes.append(text + ".")
+    twin = same_alarms(session.events, runs or [], session.replay())
+    if twin is not None and len(session.events):
+        notes.append(f"Exactly the alarms of run {twin + 1}: the change of parameters had no effect on this series.")
+    elif not len(session.events):
+        notes.append("No alarm on this series: lower the threshold or shorten the windows.")
+    return " ".join(notes)
+
+
+def run_text(info) -> str:
+    return f"Run {info.display_name or info.name}  ▶" if info is not None else "Run  ▶"
 
 
 def _deadline(value) -> int:
@@ -199,265 +210,258 @@ def _request(evt) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
-    """Mount the Online tab inside the app's Tabs; return what the rest of the app wires to."""
+def _bounds(p: dict) -> str:
+    if p.get("min") is None and p.get("max") is None:
+        return ""
+    return f" [{p.get('min', '')}–{p.get('max', '')}]"
+
+
+def _field(name: str, p: dict):
+    """The input of one parameter."""
+    text = ((p.get("description") or "") + _bounds(p)).strip()
+    if "library_default" in p:
+        text = f"{text} The default of tsseg is {p['library_default']}.".strip()
+    common = dict(label=p["name"], info=text or None, key=f"online_{name}_{p['name']}", interactive=True)
+    value = p["default"]
+    # Nullable and union-valued parameters need a literal input (None, 'suss', 20, ...)
+    if p.get("nullable") or p["type"] not in ("bool", "int", "float", "choice"):
+        return gr.Textbox(value=str(value), **common)
+    if p["type"] == "bool":
+        return gr.Checkbox(value=value, **common)
+    if p["type"] == "choice":
+        return gr.Dropdown(choices=p["choices"], value=value, filterable=False, **common)
+    return gr.Number(value=value, precision=0 if p["type"] == "int" else None, **common)
+
+
+def online_rail(detectors) -> SimpleNamespace:
+    """The controls of the Online mode, inside the rail of the Workbench."""
     online = {name: info for name, info in detectors.items() if info.is_online and info.is_available}
     choices = [(info.display_name or name, name) for name, info in sorted(online.items())]
     default = next((name for name in PREFERRED_DETECTORS if name in online), choices[0][1] if choices else None)
-    quiet = {"show_progress": "hidden"}
-
-    with gr.Tab("Online", id="tab_online"):
-        session_state = gr.State(None)
-        form = gr.State((None, 1))  # what the parameter fields show: see stream_form
-        gr.HTML(
-            tab_head_html(
-                "Streaming · Change point detection",
-                "Watch changes arrive",
-                "Replay the Workbench series as a stream. The detector sees each sample only when it arrives; "
-                "the player shows when each alarm is raised and where the detector places the change. "
-                "Pause, seek or change the speed at will: the detector does not run again.",
-            ),
+    if not choices:
+        gr.Markdown(
+            "**Online detectors are unavailable in this installation.** Install the current tsseg main branch "
+            "with this app's requirements, then restart the app.",
+            elem_classes="ts-rail-msg",
+        )
+    with gr.Group(elem_classes="ts-rail-card"):
+        detector = gr.Dropdown(
+            choices=choices, value=default, label="Online detector", show_label=False, interactive=bool(choices)
+        )
+        meta = gr.HTML(
+            online_meta_html(online.get(default)),
             apply_default_css=False,
-            elem_classes="ts-html",
+            elem_classes=["detector-meta", "ts-html"],
         )
-        if not choices:
-            gr.Markdown(
-                "**Online detectors are unavailable in this installation.** Install the current tsseg main branch "
-                "with this app's requirements, then restart the app. Batch segmentation is still available."
+        channel = gr.Dropdown(choices=[], label="Channels", interactive=True, filterable=False)
+    with gr.Column(elem_classes="ts-run-bar"):
+        with gr.Row(elem_classes="ts-run-row"):
+            run = gr.Button(run_text(online.get(default)), variant="primary", elem_classes="run-btn", min_width=0)
+            stop = gr.Button("Stop  ■", variant="stop", elem_classes="ts-stop-btn", scale=0, min_width=92)
+        feedback = gr.Markdown("", elem_classes="ts-rail-msg")
+    params_area = gr.Column(elem_classes="ts-params")
+    return SimpleNamespace(
+        online=online,
+        detector=detector,
+        meta=meta,
+        channel=channel,
+        run=run,
+        stop=stop,
+        feedback=feedback,
+        params_area=params_area,
+    )
+
+
+def online_player() -> SimpleNamespace:
+    """The player, on the canvas of the Workbench."""
+    player = gr.HTML(
+        None,
+        html_template=PLAYER_HTML,
+        js_on_load=PLAYER_JS,
+        apply_default_css=False,
+        elem_classes="ts-player",
+        series=None,
+        stream=None,
+        evaluation=None,
+    )
+    return SimpleNamespace(player=player, script_file=gr.File(label=SCRIPT_LABEL, visible=False))
+
+
+def wire_online(rail, view, data_state, runs_state, after, max_runs) -> None:
+    """Connect the controls, the player and the runs. ``after`` refreshes the views of the Workbench."""
+    from .workbench_ui import rail_step_html
+
+    online, player, script_file = rail.online, view.player, view.script_file
+    detector, channel, run_btn, stop_btn, feedback = rail.detector, rail.channel, rail.run, rail.stop, rail.feedback
+    quiet = {"show_progress": "hidden"}
+    session_state = gr.State(None)
+    form = gr.State((None, 1))  # what the parameter fields show: see stream_form
+    picked = gr.State(None)  # channel chosen by hand on this series: kept when the detector changes
+
+    # ---------------------------------------------------------------- a new series, detector or channel
+    def reset(data, name, selected, with_series=True):
+        """A new configuration: nothing computed, the player goes back to the start."""
+        stream = stream_payload(None, new_token(), "idle", **describe(online.get(name), data, selected))
+        hidden = gr.update(value=None, visible=False)  # the script repeats the previous replay
+        if with_series:
+            return None, gr.HTML(series=series_payload(data, selected or "0"), stream=stream), hidden, ""
+        return None, gr.HTML(stream=stream), hidden, ""
+
+    def update_source(data, name, by_hand):
+        options, value = channel_choices(data, online.get(name))
+        if by_hand in [v for _, v in options]:
+            value = by_hand
+        return gr.update(choices=options, value=value), stream_form(data, name, value)
+
+    config = [data_state, detector, channel]
+    after_reset = [session_state, player, script_file, feedback]
+    data_state.change(lambda: None, outputs=picked, **quiet).then(
+        update_source, inputs=[data_state, detector, picked], outputs=[channel, form], **quiet
+    ).then(reset, inputs=config, outputs=after_reset, **quiet)
+    detector.change(update_source, inputs=[data_state, detector, picked], outputs=[channel, form], **quiet).then(
+        reset, inputs=config, outputs=after_reset, **quiet
+    )
+    detector.change(
+        lambda name: (online_meta_html(online.get(name)), run_text(online.get(name))),
+        inputs=detector,
+        outputs=[rail.meta, run_btn],
+        **quiet,
+    )
+    channel.input(lambda value: value, inputs=channel, outputs=picked, **quiet).then(
+        reset, inputs=config, outputs=after_reset, **quiet
+    )
+    channel.input(stream_form, inputs=config[:2] + [channel], outputs=form, **quiet)
+
+    # ---------------------------------------------------------------- parameters and replay
+    with rail.params_area:
+        # Not from the channel menu: a new series would send its previous value, which the
+        # updated menu refuses ("all" for a single channel), and leave the player stuck
+        # One at a time: two overlapping renders would each keep their listeners, and Run would start twice
+        @gr.render(inputs=form, show_progress="hidden", concurrency_limit=1)
+        def render_online_params(current):
+            name, channels = current
+            if name not in online:
+                return
+            info = online[name]
+            first, others = apply_preset(name, get_param_info(info.cls, data_ctx={"n_channels": channels}))
+            params = first + others
+            gr.HTML(
+                rail_step_html(3, "Parameters", "Applied at the next run", count=len(params)),
+                apply_default_css=False,
+                elem_classes="ts-html",
             )
-        with gr.Row(equal_height=False, elem_classes="ts-wb"):
-            # ------------------------------------------------------------ rail
-            with gr.Column(scale=0, min_width=340, elem_classes="ts-rail"):
-                gr.HTML(
-                    rail_step_html(1, "Stream", "The Workbench series"),
-                    apply_default_css=False,
-                    elem_classes="ts-html",
-                )
-                with gr.Group(elem_classes="ts-rail-card"):
-                    source_card = gr.HTML(source_card_html(None), apply_default_css=False, elem_classes="ts-html")
-                    with gr.Row(elem_classes="ts-src-actions"):
-                        change_series = gr.Button("Change series", size="sm", min_width=0)
-                        load_example = gr.Button("Online example", size="sm", min_width=0)
-                    channel = gr.Dropdown(choices=[], label="Channels", interactive=True)
-                    normalization = gr.Radio(
-                        choices=[("Raw values", RAW), ("Causal z-score", CAUSAL)],
-                        value=RAW,
-                        show_label=False,
-                        container=False,
-                        elem_classes="ts-seg",
-                    )
-                    normalization_note = gr.Markdown(NORMALIZATION_NOTES[RAW], elem_classes="ts-rail-msg")
+            if preset(name).get("note"):
+                gr.Markdown(preset(name)["note"], elem_classes="ts-rail-msg")
+            components = []
+            with gr.Group(elem_classes="ts-rail-card ts-param-card"):
+                if not params:
+                    gr.Markdown("*No parameters to set.*", elem_classes="ts-rail-msg")
+                components += [_field(name, p) for p in first]
+            if others:
+                with gr.Accordion(f"{len(others)} more parameters", open=False, elem_classes="ts-fold ts-more-params"):
+                    components += [_field(name, p) for p in others]
 
-                gr.HTML(
-                    rail_step_html(2, "Detector", "A change restarts the replay"),
-                    apply_default_css=False,
-                    elem_classes="ts-html",
-                )
-                with gr.Group(elem_classes="ts-rail-card"):
-                    detector = gr.Dropdown(
-                        choices=choices,
-                        value=default,
-                        label="Online detector",
-                        show_label=False,
-                        interactive=bool(choices),
-                    )
-                    detector_meta = gr.HTML(
-                        online_meta_html(online.get(default)),
-                        apply_default_css=False,
-                        elem_classes=["detector-meta", "ts-html"],
-                    )
-                params_area = gr.Column(elem_classes="ts-params")
-
-            # ------------------------------------------------------------ player
-            with gr.Column(scale=1, min_width=480, elem_classes="ts-main"):
-                player = gr.HTML(
-                    None,
-                    html_template=PLAYER_HTML,
-                    js_on_load=PLAYER_JS,
-                    apply_default_css=False,
-                    elem_classes="ts-player",
-                    series=None,
-                    stream=None,
-                )
-                script_file = gr.File(label=SCRIPT_LABEL, visible=False)
-
-        # ------------------------------------------------------------ resets
-        def reset(data, name, selected_channel, preprocessing, with_series):
-            """A new configuration: nothing computed, the player goes back to the start."""
-            info = online.get(name)
-            stream = stream_payload(None, new_token(), "idle", **describe(info, data, selected_channel, preprocessing))
-            hidden = gr.update(value=None, visible=False)  # the script repeats the previous replay
-            if with_series:
-                return None, gr.HTML(series=series_payload(data, selected_channel or "0"), stream=stream), hidden
-            return None, gr.HTML(stream=stream), hidden
-
-        def reset_all(data, name, selected_channel, preprocessing):
-            return reset(data, name, selected_channel, preprocessing, True)
-
-        def reset_stream(data, name, selected_channel, preprocessing):
-            return reset(data, name, selected_channel, preprocessing, False)
-
-        def update_source(data, name, selected_channel):
-            info = online.get(name)
-            options, fallback = channel_choices(data, info)
-            value = selected_channel if selected_channel in [v for _, v in options] else fallback
-            return source_card_html(data), gr.update(choices=options, value=value), stream_form(data, name, value)
-
-        config = [data_state, detector, channel, normalization]
-        replay = [session_state, player]
-        after_reset = [*replay, script_file]
-        for trigger in (data_state.change, detector.change):
-            trigger(
-                update_source, inputs=[data_state, detector, channel], outputs=[source_card, channel, form], **quiet
-            ).then(reset_all, inputs=config, outputs=after_reset, **quiet)
-        detector.change(
-            lambda name: online_meta_html(online.get(name)), inputs=detector, outputs=detector_meta, **quiet
-        )
-        channel.input(reset_all, inputs=config, outputs=after_reset, **quiet)
-        channel.input(stream_form, inputs=[data_state, detector, channel], outputs=form, **quiet)
-        normalization.input(lambda value: NORMALIZATION_NOTES[value], inputs=normalization, outputs=normalization_note)
-        normalization.input(reset_stream, inputs=config, outputs=after_reset, **quiet)
-
-        # ------------------------------------------------------------ detector
-        with params_area:
-            # Not from the channel menu: a new series would send its previous value, which the
-            # updated menu refuses ("all" for a single channel), and leave the player stuck
-            @gr.render(inputs=form, show_progress="hidden")
-            def render_online_params(current):
-                name, channels = current
-                if name not in online:
+            def compute(evt: gr.EventData, data, selected, runs, *values):
+                """Run the detector over the whole stream; send the alarms as they come."""
+                deadline = _deadline(_request(evt).get("deadline") or default_deadline(data))
+                token = new_token()
+                about = describe(info, data, selected)
+                try:
+                    parsed = {
+                        p["name"]: parse_user_value(v, p["default"]) if isinstance(v, str) else v
+                        for p, v in zip(params, values)
+                    }
+                    changed = changed_params(params, parsed)
+                    about["params"] = used_text(changed)
+                    session = OnlineSession.create(data, info, parsed, selected or "0")
+                    session.token, session.changed = token, changed
+                except Exception as exc:
+                    yield None, gr.HTML(stream=stream_payload(None, token, "error", message=str(exc), **about)), ""
                     return
-                info = online[name]
-                params = get_param_info(info.cls, data_ctx={"n_channels": channels})
-                if name in DETECTOR_NOTES:
-                    gr.Markdown(DETECTOR_NOTES[name], elem_classes="ts-rail-msg")
-                gr.HTML(
-                    rail_step_html(3, "Parameters", "Applied at the next play", count=len(params)),
-                    apply_default_css=False,
-                    elem_classes="ts-html",
-                )
-                components = []
-                with gr.Group(elem_classes="ts-rail-card ts-param-card"):
-                    if not params:
-                        gr.Markdown("*No parameters to set.*", elem_classes="ts-rail-msg")
-                    for p in params:
-                        description = p.get("description") or ""
-                        bounds = ""
-                        if p.get("min") is not None or p.get("max") is not None:
-                            bounds = f" [{p.get('min', '')}–{p.get('max', '')}]"
-                        kwargs = dict(
-                            label=p["name"],
-                            info=(description + bounds).strip() or None,
-                            key=f"online_{name}_{p['name']}",
-                            interactive=True,
-                        )
-                        value = p["default"]
-                        # Nullable and union-valued parameters need a literal input (None, 'suss', 20, ...)
-                        if p.get("nullable") or p["type"] not in ("bool", "int", "float", "choice"):
-                            component = gr.Textbox(value=str(value), **kwargs)
-                        elif p["type"] == "bool":
-                            component = gr.Checkbox(value=value, **kwargs)
-                        elif p["type"] == "choice":
-                            component = gr.Dropdown(
-                                choices=p["choices"], value=value, allow_custom_value=True, **kwargs
-                            )
-                        else:
-                            component = gr.Number(value=value, precision=0 if p["type"] == "int" else None, **kwargs)
-                        components.append(component)
-
-                def compute(evt: gr.EventData, session, data, selected_channel, preprocessing, *values):
-                    """Run the detector over the whole stream; send the alarms as they come."""
-                    request = _request(evt)
-                    token = str(request.get("token") or "")
-                    deadline = _deadline(request.get("deadline"))
-                    meta = describe(info, data, selected_channel, preprocessing)
+                message = "Running. **Stop** interrupts it; change a parameter and run again to compare."
+                stream = stream_payload(session, token, "computing", autoplay=True, **about)
+                yield session, gr.HTML(stream=stream), message
+                while not session.complete:
                     try:
-                        parsed = {
-                            p["name"]: parse_user_value(v, p["default"]) if isinstance(v, str) else v
-                            for p, v in zip(params, values)
-                        }
-                        session = OnlineSession.create(data, info, parsed, selected_channel, preprocessing)
-                        session.token = token
+                        session.advance_for(COMPUTE_SLICE)
                     except Exception as exc:
-                        yield None, gr.HTML(stream=stream_payload(None, token, "error", message=str(exc), **meta))
+                        logger.exception("Online replay failed")
+                        text = f"The detector stopped at sample {session.cursor:,}: {exc}"
+                        stream = stream_payload(session, token, "error", message=text, autoplay=True, **about)
+                        yield session, gr.HTML(stream=stream), ""
                         return
-                    while True:
-                        try:
-                            session.advance_for(COMPUTE_SLICE)
-                        except Exception as exc:
-                            logger.exception("Online replay failed")
-                            message = f"The detector stopped at sample {session.cursor:,}: {exc}"
-                            yield (
-                                session,
-                                gr.HTML(stream=stream_payload(session, token, "error", message=message, **meta)),
-                            )
-                            return
-                        if session.complete:
-                            evaluation = evaluation_payload(session, deadline)
-                            yield (
-                                session,
-                                gr.HTML(stream=stream_payload(session, token, "done", evaluation=evaluation, **meta)),
-                            )
-                            return
-                        yield session, gr.HTML(stream=stream_payload(session, token, "computing", **meta))
+                    if not session.complete:
+                        stream = stream_payload(session, token, "computing", autoplay=True, **about)
+                        yield session, gr.HTML(stream=stream), gr.skip()
+                evaluation = evaluation_payload(session, deadline)
+                about["note"] = outcome_note(session, data, runs)
+                stream = stream_payload(session, token, "done", evaluation=evaluation, autoplay=True, **about)
+                k = len(session.events)
+                found = f"{k} alarm{'s' if k != 1 else ''} · {session.elapsed:.2f} s of detector time"
+                yield session, gr.HTML(stream=stream), found
 
-                compute_event = player.play(
-                    compute,
-                    inputs=[session_state, data_state, channel, normalization, *components],
-                    outputs=replay,
-                    key=f"compute_{name}",
-                    concurrency_limit=2,
-                    concurrency_id="online-compute",
-                    **quiet,
-                )
-                for component in components:
-                    component.input(reset_stream, inputs=config, outputs=after_reset, cancels=[compute_event], **quiet)
+            def keep_run(session, data, runs):
+                """A complete replay joins the runs."""
+                if session is None or session.data is not data or not session.complete or session.error:
+                    return gr.skip()
+                runs = list(runs or [])
+                if any(same_replay(run, session.replay()) for run in runs):
+                    return gr.skip()  # the same replay again: already in the table
+                if len(runs) >= max_runs:
+                    gr.Info(f"Up to {max_runs} runs: remove or clear some to keep this one.")
+                    return gr.skip()
+                return runs + [session.comparison_run()]
 
-        # ------------------------------------------------------------ after a replay
-        def rescore(evt: gr.EventData, session):
-            request = _request(evt)
-            if session is None or not session.complete or session.token != request.get("token"):
-                return gr.skip()
-            info = session.info
-            meta = describe(info, session.data, session.channel, session.normalization)
-            evaluation = evaluation_payload(session, _deadline(request.get("deadline")))
-            return gr.HTML(stream=stream_payload(session, session.token, "done", evaluation=evaluation, **meta))
+            job = dict(
+                fn=compute,
+                inputs=[data_state, channel, runs_state, *components],
+                outputs=[session_state, player, feedback],
+                concurrency_limit=2,
+                concurrency_id="online-compute",
+                **quiet,
+            )
+            keep = dict(fn=keep_run, inputs=[session_state, data_state, runs_state], outputs=runs_state, **quiet)
+            events = [run_btn.click(**job), player.play(**job)]
+            events += [c.submit(**job) for c in components if isinstance(c, (gr.Number, gr.Textbox))]
+            for event in events:
+                event.success(**keep).success(**after)
+            for component in components:
+                component.input(lambda: CHANGED, outputs=feedback, **quiet)
 
-        def add_online(evt: gr.EventData, session, data, runs):
-            request = _request(evt)
-            if request.get("action") != "add":
-                return gr.skip(), gr.skip()
-            if session is None or session.data is not data or session.token != request.get("token"):
-                gr.Info("Replay the current series to the end first.")
-                return gr.skip(), gr.skip()
-            runs = list(runs or [])
-            if len(runs) >= MAX_RUNS:
-                gr.Info(f"Up to {MAX_RUNS} runs in the Workbench: remove or clear some first.")
-                return gr.skip(), gr.skip()
-            try:
-                run = session.comparison_run()
-            except ValueError as exc:
-                gr.Info(str(exc))
-                return gr.skip(), gr.skip()
-            gr.Info("Added to the Workbench: a new track under the series and a scored row.")
-            meta = describe(session.info, data, session.channel, session.normalization)
-            stream = stream_payload(session, session.token, "done", added=True, **meta)
-            stream["evaluation"] = evaluation_payload(session, _deadline(request.get("deadline")))
-            return runs + [run], gr.HTML(stream=stream)
+            def halt(evt: gr.EventData, session):
+                """Stop the detector; what it found so far stays on screen."""
+                if session is None or session.complete or session.error:
+                    return gr.skip(), "Stopped. Change a parameter or run again."
+                about = describe(info, session.data, session.channel) | {"params": used_text(session.changed)}
+                stream = stream_payload(session, session.token, "stopped", **about)
+                return gr.HTML(stream=stream), f"Stopped at sample {session.cursor:,}. Change a parameter or run again."
 
-        def export_script(evt: gr.EventData, session, data):
-            request = _request(evt)
-            if request.get("action") != "script":
-                return gr.skip()
-            if session is None or session.data is not data or session.token != request.get("token"):
-                gr.Info("Replay the current series to the end first.")
-                return gr.skip()
-            script = python_script(data, session.comparison_run(), max_delay=_deadline(request.get("deadline")))
-            return gr.update(value=write_download(data, script), visible=True)
+            # The browser pauses at once; the server drops the detector at the end of its current block
+            stop_btn.click(
+                halt,
+                inputs=session_state,
+                outputs=[player, feedback],
+                cancels=events,
+                js="(s) => { window.dispatchEvent(new CustomEvent('tsseg-stop')); return s; }",
+                **quiet,
+            )
 
-        player.select(export_script, inputs=[session_state, data_state], outputs=script_file, **quiet)
-        player.submit(rescore, inputs=[session_state], outputs=player, **quiet)
-        add_event = player.select(
-            add_online, inputs=[session_state, data_state, runs_state], outputs=[runs_state, player], **quiet
+    # ---------------------------------------------------------------- after a replay
+    def rescore(evt: gr.EventData, session):
+        request = _request(evt)
+        if session is None or not session.complete or session.token != request.get("token"):
+            return gr.skip()
+        return gr.HTML(
+            evaluation={"token": session.token, **evaluation_payload(session, _deadline(request["deadline"]))}
         )
-        return SimpleNamespace(add_event=add_event, change_series=change_series, load_example=load_example)
+
+    def export_script(evt: gr.EventData, session, data):
+        request = _request(evt)
+        if session is None or session.data is not data or session.token != request.get("token"):
+            gr.Info("Replay the current series to the end first.")
+            return gr.skip()
+        script = python_script(data, session.comparison_run(), max_delay=_deadline(request.get("deadline")))
+        return gr.update(value=write_download(data, script), visible=True)
+
+    player.select(export_script, inputs=[session_state, data_state], outputs=script_file, **quiet)
+    player.submit(rescore, inputs=[session_state], outputs=player, **quiet)

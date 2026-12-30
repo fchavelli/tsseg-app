@@ -420,11 +420,14 @@ footer { display: none !important; }
 @media (max-width: 900px) { .ts-main { order: -1; } }
 
 /* ------------------------------------------------------------- online: the stream in the rail, the player */
-.ts-src-card { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.75rem 0.85rem 0.2rem; }
-.ts-src-card b { color: var(--ts-ink); font: 700 0.98rem/1.3 var(--ts-font); }
-.ts-src-card span { color: var(--ts-muted); font-size: 0.85rem; }
-.ts-src-actions { gap: 0.4rem !important; padding: 0.35rem 0.75rem 0.45rem; background: var(--ts-card) !important; }
-.ts-src-actions button { flex: 1 1 0 !important; }
+.ts-mode { gap: inherit !important; min-width: 0 !important; }
+.ts-rail .ts-mode { gap: 0.55rem !important; flex-shrink: 0 !important; }
+.ts-main .ts-mode { gap: 0.65rem !important; }
+.ts-mode.ts-off { display: none !important; }
+.ts-run-row { gap: 0.45rem !important; flex-wrap: nowrap !important; }
+.ts-run-row .run-btn { flex: 1 1 auto !important; }
+.ts-stop-btn { flex: 0 0 auto !important; white-space: nowrap; }
+.ts-more-params { padding: 0 !important; }
 .ts-player { padding: 0 !important; }
 .tsp {
   --tsp-played: 0%;
@@ -465,6 +468,13 @@ footer { display: none !important; }
   color: var(--ts-muted); font-size: 0.8rem; line-height: 1.35; pointer-events: none; white-space: nowrap;
 }
 .tsp-tip[hidden] { display: none; }
+.tsp-used { padding: 0.45rem 0.1rem 0; color: var(--ts-muted); font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; }
+.tsp-used b { margin-right: 0.5rem; color: var(--ts-ink); font-weight: 650; }
+.tsp-note {
+  margin-top: 0.45rem; padding: 0.5rem 0.75rem; border-radius: 9px; background: var(--ts-primary-bg); color: var(--ts-ink);
+  font-size: 0.88rem; line-height: 1.45;
+}
+.tsp-used[hidden], .tsp-note[hidden] { display: none; }
 .tsp-tip b { color: var(--ts-ink); font-size: 0.84rem; }
 .tsp-bar { display: flex; align-items: center; gap: 0.45rem; padding: 0.35rem 0.1rem 0; }
 .tsp-btn {
@@ -569,3 +579,7 @@ footer { display: none !important; }
   .tsp-time { min-width: 0; }
   .tsp-legend { display: none; }
 }
+
+/* ------------------------------------------------------------- menus: a pointer, not the text cursor of their search field */
+.gradio-container input[role="listbox"], .gradio-container [role="listbox"], .gradio-container ul.options li,
+.gradio-container select, .gradio-container .wrap:has(> .wrap-inner input[role="listbox"]) { cursor: pointer !important; }

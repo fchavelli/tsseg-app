@@ -61,6 +61,13 @@ def format_params(params: dict, limit: int = 48) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def shown_params(run: dict) -> str:
+    """Parameters of a run in the table: only the changed ones for a replay, which has many."""
+    if "changed" not in run:
+        return format_params(run.get("params", {}))
+    return format_params(run["changed"]) if run["changed"] else "defaults of the demo"
+
+
 def score_runs(
     data,
     runs: list[dict],
@@ -98,7 +105,7 @@ def score_runs(
         row = {
             "#": i + 1,
             "Detector": run.get("name", "?"),
-            "Parameters": format_params(run.get("params", {})),
+            "Parameters": shown_params(run),
             "Time (s)": round(float(elapsed), 2) if elapsed is not None else None,
             "CPs": len(cps),
             "States": len(np.unique(states)) if states is not None else None,
