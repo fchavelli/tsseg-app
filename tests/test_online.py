@@ -224,8 +224,9 @@ def test_a_stream_uses_every_channel_by_default(data):
     choices, value = channel_choices(wide, info)
     assert value == "all" and choices[0] == ("All 3 channels", "all") and len(choices) == 4
     assert describe(info, wide, "all")["subtitle"].endswith("all 3 channels")
+    wide.signal[:, 2] = np.arange(50)  # a detector of one channel starts on the most active one
     choices, value = channel_choices(wide, info_for(UnivariateRecorder))
-    assert value == "0" and "all" not in dict(choices).values()
+    assert value == "2" and "all" not in dict(choices).values()
 
 
 def test_deadline_follows_the_length_of_the_segments(data):
@@ -260,6 +261,8 @@ def test_a_run_shows_what_was_changed_and_what_it_did(data):
         session.detector.events_ = make_events([98, 199], [105, 230], [2, 3])
         if runs:
             assert "Exactly the alarms of run 1" in outcome_note(session, data, runs)
+            assert "deadline D = 5" in outcome_note(session, data, runs, deadline=5)  # latencies 7 and 31
+            assert "deadline" not in outcome_note(session, data, runs, deadline=100)
             assert same_alarms(session.events, runs, {**session.replay(), "channel": "0"}) is None  # other channels
             again = runs[0]["replay"]
             assert same_replay(runs[0], again) and same_alarms(session.events, runs, again) is None  # nothing changed
@@ -269,7 +272,7 @@ def test_a_run_shows_what_was_changed_and_what_it_did(data):
 
 
 def test_presets_name_real_parameters():
-    from src.online_presets import ONLINE_PRESETS
+    from src.online_presets import ONLINE_PRESETS, apply_preset, start_values
     from src.params import get_param_info, validate_params_for_detector
 
     detectors = get_all_detectors()
@@ -279,9 +282,18 @@ def test_presets_name_real_parameters():
             continue
         cls = detectors[name].cls
         known = {p["name"] for p in get_param_info(cls, data_ctx={"n_channels": 4})}
-        assert set(own.get("values", {})) | set(own.get("show", [])) | set(own.get("help", {})) <= known, name
-        _, _, errors = validate_params_for_detector(cls, own.get("values", {}), data_ctx={"n_channels": 4})
-        assert not errors, (name, errors)
+        assert set(own) <= {"values", "mocap", "show", "help", "note"}, name
+        named = [own.get(key, {}) for key in ("values", "mocap", "show", "help")]
+        assert {param for part in named for param in part} <= known, name
+        for mocap in (False, True):
+            values = start_values(name, mocap)
+            _, _, errors = validate_params_for_detector(cls, values, data_ctx={"n_channels": 4})
+            assert not errors, (name, errors)
+            fields = sum(apply_preset(name, get_param_info(cls, data_ctx={"n_channels": 4}), mocap), [])
+            assert {p["name"] for p in fields} == known
+            start = {p["name"]: p["default"] for p in fields}
+            assert start.items() >= values.items()
+            assert start.get("random_state", 0) == 0  # two runs differ by their parameters only
 
 
 def test_online_discovery_inherits_tags_and_stays_out_of_batch_menu():

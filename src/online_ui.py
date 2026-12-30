@@ -19,6 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import gradio as gr
+import numpy as np
 
 from .online import (
     DEFAULT_DEADLINE,
@@ -153,19 +154,23 @@ def describe(info, data, channel) -> dict:
 
 
 def channel_choices(data, info) -> tuple[list[tuple[str, str]], str | None]:
-    """Channels a detector can stream from a series, and the default choice: all of them."""
+    """Channels a detector can stream from a series, and the default choice: all of them.
+
+    A detector of one channel starts on the one that moves most at the start of the stream.
+    """
     if data is None:
         return [], None
     choices = [(f"Channel {i}", str(i)) for i in range(data.n_dims)]
     if data.n_dims > 1 and info is not None and info.tags.get("capability:multivariate", False):
         choices.insert(0, (f"All {data.n_dims} channels", "all"))
         return choices, "all"
-    return choices, str(min(int(preset(info.name).get("channel", 0)) if info is not None else 0, data.n_dims - 1))
+    return choices, str(int(np.argmax(data.signal[:300].std(axis=0))))
 
 
-def stream_form(data, name, channel) -> tuple[str | None, int]:
-    """What the parameter fields depend on: the detector and its number of channels."""
-    return name, data.n_dims if data is not None and channel == "all" else 1
+def stream_form(data, name, channel) -> tuple[str | None, int, bool]:
+    """What the parameter fields depend on: the detector, its number of channels, and whether the series is MoCap."""
+    channels = data.n_dims if data is not None and channel == "all" else 1
+    return name, channels, data is not None and "MoCap" in data.name
 
 
 def changed_params(params: list[dict], values: dict) -> dict:
@@ -177,8 +182,8 @@ def used_text(changed: dict | None) -> str:
     return format_params(changed, limit=400) if changed else "all as the demo starts them"
 
 
-def outcome_note(session, data, runs) -> str:
-    """What the parameters did: the threshold in use, and whether anything changed since the last run."""
+def outcome_note(session, data, runs, deadline=None) -> str:
+    """What the parameters did: the threshold in use, whether anything changed since the last run, how late it is."""
     notes = []
     threshold, asked = session.threshold(), session.params.get("threshold")
     if threshold is not None:
@@ -191,6 +196,13 @@ def outcome_note(session, data, runs) -> str:
         notes.append(f"Exactly the alarms of run {twin + 1}: the change of parameters had no effect on this series.")
     elif not len(session.events):
         notes.append("No alarm on this series: lower the threshold or shorten the windows.")
+    if deadline is not None and len(session.events):
+        latency = float(np.median(session.events["detection_time"] - session.events["position"]))
+        if latency > deadline:
+            notes.append(
+                f"Half of the alarms come {latency:,.0f} points or more after the change they report, past the "
+                f"deadline D = {deadline:,}: raise D to score where the changes are placed."
+            )
     return " ".join(notes)
 
 
@@ -210,15 +222,9 @@ def _request(evt) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _bounds(p: dict) -> str:
-    if p.get("min") is None and p.get("max") is None:
-        return ""
-    return f" [{p.get('min', '')}–{p.get('max', '')}]"
-
-
 def _field(name: str, p: dict):
     """The input of one parameter."""
-    text = ((p.get("description") or "") + _bounds(p)).strip()
+    text = (p.get("description") or "").strip()
     if "library_default" in p:
         text = f"{text} The default of tsseg is {p['library_default']}.".strip()
     common = dict(label=p["name"], info=text or None, key=f"online_{name}_{p['name']}", interactive=True)
@@ -295,7 +301,7 @@ def wire_online(rail, view, data_state, runs_state, after, max_runs) -> None:
     detector, channel, run_btn, stop_btn, feedback = rail.detector, rail.channel, rail.run, rail.stop, rail.feedback
     quiet = {"show_progress": "hidden"}
     session_state = gr.State(None)
-    form = gr.State((None, 1))  # what the parameter fields show: see stream_form
+    form = gr.State((None, 1, False))  # what the parameter fields show: see stream_form
     picked = gr.State(None)  # channel chosen by hand on this series: kept when the detector changes
 
     # ---------------------------------------------------------------- a new series, detector or channel
@@ -339,11 +345,11 @@ def wire_online(rail, view, data_state, runs_state, after, max_runs) -> None:
         # One at a time: two overlapping renders would each keep their listeners, and Run would start twice
         @gr.render(inputs=form, show_progress="hidden", concurrency_limit=1)
         def render_online_params(current):
-            name, channels = current
+            name, channels, mocap = current
             if name not in online:
                 return
             info = online[name]
-            first, others = apply_preset(name, get_param_info(info.cls, data_ctx={"n_channels": channels}))
+            first, others = apply_preset(name, get_param_info(info.cls, data_ctx={"n_channels": channels}), mocap)
             params = first + others
             gr.HTML(
                 rail_step_html(3, "Parameters", "Applied at the next run", count=len(params)),
@@ -394,7 +400,7 @@ def wire_online(rail, view, data_state, runs_state, after, max_runs) -> None:
                         stream = stream_payload(session, token, "computing", autoplay=True, **about)
                         yield session, gr.HTML(stream=stream), gr.skip()
                 evaluation = evaluation_payload(session, deadline)
-                about["note"] = outcome_note(session, data, runs)
+                about["note"] = outcome_note(session, data, runs, deadline if data.ground_truth is not None else None)
                 stream = stream_payload(session, token, "done", evaluation=evaluation, autoplay=True, **about)
                 k = len(session.events)
                 found = f"{k} alarm{'s' if k != 1 else ''} · {session.elapsed:.2f} s of detector time"

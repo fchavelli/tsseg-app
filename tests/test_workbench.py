@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from src.data import TimeSeriesData
+from src.data import TimeSeriesData, load_mocap_dataset
 
 TRUTH = np.array([0] * 40 + [1] * 30 + [0] * 30)
 HMM = {"name": "HMM", "pred_states": TRUTH.tolist(), "pred_cps": [40, 70], "task": "state_detection", "elapsed": 0.5}
@@ -142,9 +142,11 @@ def test_form_of_the_online_parameters():
     from src.online_ui import stream_form
 
     series = TimeSeriesData(signal=np.zeros((10, 4)))
-    assert stream_form(series, "MSSA", "all") == ("MSSA", 4)
-    assert stream_form(series, "MSSA", "2") == ("MSSA", 1)
-    assert stream_form(None, "MSSA", None) == ("MSSA", 1)
+    assert stream_form(series, "MSSA", "all") == ("MSSA", 4, False)
+    assert stream_form(series, "MSSA", "2") == ("MSSA", 1, False)
+    assert stream_form(None, "MSSA", None) == ("MSSA", 1, False)
+    # the values chosen on MoCap are only for these trials
+    assert stream_form(load_mocap_dataset(0), "MSSA", "all") == ("MSSA", 4, True)
 
 
 def test_online_is_a_mode_of_the_workbench(ui):
