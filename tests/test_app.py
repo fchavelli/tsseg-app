@@ -513,3 +513,27 @@ class TestPlotting:
         assert "<b" in cpd.layout.yaxis2.ticktext[1]
         bare = make_workbench_figure(signal, tracks, highlight=None)
         assert not [s for s in bare.layout.shapes if s.yref == "y domain"]
+
+
+def _panel_renders(ui):
+    return [fn for fn in ui.default_config.fns.values() if fn.renderable is not None]
+
+
+def test_parameter_panels_are_not_rendered_at_page_load():
+    """A panel first rendered in a hidden tab, before the series arrives, never shows in Gradio 6.6."""
+    import app
+
+    renders = _panel_renders(app.create_app())
+    assert len(renders) == 2  # Workbench and Online
+    for fn in renders:
+        events = {event for _, event in fn.targets}
+        assert events == {"change"}
+
+
+def test_parameter_panels_render_one_at_a_time():
+    """Two renders at once in a session fail: they share the dictionary of its components."""
+    import app
+
+    renders = _panel_renders(app.create_app())
+    assert len({fn.concurrency_id for fn in renders}) == 1
+    assert {fn.concurrency_limit for fn in renders} == {1}
