@@ -8,10 +8,13 @@ Launch with:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
 import gradio as gr
+import gradio.queueing
+import gradio.utils
 
 from src.algorithms import get_all_detectors
 from src.data import generate_synthetic_series
@@ -39,6 +42,12 @@ from src.workbench_ui import (
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+# Gradio (6.6 to 6.34 at least) opens an event loop for each of its locks and drops it without closing
+# it. Python then prints "Exception ignored in BaseEventLoop.__del__ ... Invalid file descriptor: -1"
+# at every start of the Space. Since Python 3.10, a lock needs no loop when it is created.
+gradio.utils.safe_get_lock = gradio.queueing.safe_get_lock = asyncio.Lock
+gradio.utils.safe_get_stop_event = asyncio.Event
 
 # Force CPU for torch-based detectors
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
