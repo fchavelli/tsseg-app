@@ -170,7 +170,8 @@ class TestAlgorithms:
         buttons = [c["props"] for c in ui.config["components"] if c["type"] == "button"]
         # Built with the rail, not inside the parameter render: on screen before any render
         run = [b for b in buttons if "run-btn" in (b.get("elem_classes") or [])]
-        assert [b.get("value") for b in run] == [run_button_label(first)]
+        assert run[0].get("value") == run_button_label(first)
+        assert len(run) == 2  # the second one runs the online detector
         assert run_button_label(detectors["Pelt"]) == "Run PELT  ▶"
         assert run_button_label(None) == "Run  ▶"
 
@@ -537,3 +538,25 @@ def test_parameter_panels_render_one_at_a_time():
     renders = _panel_renders(app.create_app())
     assert len({fn.concurrency_id for fn in renders}) == 1
     assert {fn.concurrency_limit for fn in renders} == {1}
+
+
+def test_gradio_leaves_no_event_loop_open(monkeypatch):
+    """Dropped loops print "Invalid file descriptor: -1" in the log of the Space at every start."""
+    import asyncio
+
+    from gradio.routes import App
+
+    import app
+
+    opened = []
+    new_event_loop = asyncio.new_event_loop
+
+    def spy():
+        opened.append(new_event_loop())
+        return opened[-1]
+
+    monkeypatch.setattr(asyncio, "new_event_loop", spy)
+    App.create_app(app.create_app())
+    for loop in opened:
+        loop.close()
+    assert not opened

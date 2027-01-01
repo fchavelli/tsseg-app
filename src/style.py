@@ -221,8 +221,8 @@ _HEAD_SCRIPT = r"""
     },
     true,
   );
-  // The rails of the Workbench and Online tabs stay on screen while the page
-  // scrolls: each one ends at the bottom of the window, wherever its top is, so
+  // The rail of the Workbench stays on screen while the page
+  // scrolls: it ends at the bottom of the window, wherever its top is, so
   // its last controls can always be scrolled to. Not inside a frame: the
   // Hugging Face page sizes its frame to the content and scrolls itself.
   // A rail with controls below its bottom says so (class ts-more).

@@ -8,10 +8,13 @@ Launch with:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
 import gradio as gr
+import gradio.queueing
+import gradio.utils
 
 from src.algorithms import get_all_detectors
 from src.data import generate_synthetic_series
@@ -24,11 +27,11 @@ from src.home import (
     tab_head_html,
 )
 from src.metrics import get_metrics_for_task
-from src.online_ui import mount_online_tab
 from src.params import build_data_context
 from src.style import APP_CSS, APP_THEME, build_head, taxonomy_css
 from src.taxonomy import taxonomy_html
 from src.workbench_ui import (
+    ONLINE,
     TASK_LABELS,
     detector_meta_html,
     mount_workbench_tab,
@@ -39,6 +42,12 @@ from src.workbench_ui import (
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+# Gradio (6.6 to 6.34 at least) opens an event loop for each of its locks and drops it without closing
+# it. Python then prints "Exception ignored in BaseEventLoop.__del__ ... Invalid file descriptor: -1"
+# at every start of the Space. Since Python 3.10, a lock needs no loop when it is created.
+gradio.utils.safe_get_lock = gradio.queueing.safe_get_lock = asyncio.Lock
+gradio.utils.safe_get_stop_event = asyncio.Event
 
 # Force CPU for torch-based detectors
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
@@ -96,14 +105,9 @@ def create_app() -> gr.Blocks:
                 )
 
             # ==================================================================
-            # WORKBENCH: series, detector, runs and scores on one screen
+            # WORKBENCH: series, detector (batch or online), runs and scores on one screen
             # ==================================================================
             workbench = mount_workbench_tab(data_state, data_ctx_state, runs_state, all_detectors)
-
-            # ==================================================================
-            # ONLINE
-            # ==================================================================
-            online = mount_online_tab(data_state, runs_state, all_detectors)
 
             # ==================================================================
             # TAXONOMY, TUTORIAL, ABOUT
@@ -213,14 +217,8 @@ def create_app() -> gr.Blocks:
             controls.synth_seed,
         ]
         online_btn.click(load_online_example, outputs=example_outputs).then(**workbench.refresh).then(
-            lambda: gr.Tabs(selected="tab_online"), outputs=tabs
+            lambda: (gr.Tabs(selected="tab_workbench"), ONLINE), outputs=[tabs, controls.mode]
         )
-
-        # -- Online tab: its series is the Workbench's --
-        online.load_example.click(load_online_example, outputs=example_outputs).then(**workbench.refresh)
-        online.change_series.click(lambda: gr.Tabs(selected="tab_workbench"), outputs=tabs)
-        # A completed replay joins the runs of the workbench
-        online.add_event.then(**workbench.refresh)
 
     return app
 

@@ -1,24 +1,27 @@
 // Online replay player: the js_on_load of a gr.HTML (arguments: element, trigger, props).
 //
 // props.series: raw values of the streamed channels (src/online.py, series_payload)
-// props.stream: alarms computed so far for one configuration (stream_payload)
+// props.stream: alarms computed so far for one replay (stream_payload); its token
+//   increases from one replay to the next, so late messages of an earlier one are ignored
+// props.evaluation: scores of the replay on screen for another deadline D
 //
 // The server runs the detector; this player plays the replay back. The playhead
 // reveals the samples in order and raises each alarm once the stream reaches its
 // detection time. Play, pause, seek and speed never call the server. Events sent
 // to the server: "play" (start the detector), "submit" (new deadline D), "select"
-// (add the replay to the Workbench runs, or write its Python script).
+// (write the Python script). The Stop button of the rail sends "tsseg-stop" to the window.
 const $ = (selector) => element.querySelector(selector);
 const root = $(".tsp");
 const canvas = $(".tsp-stage canvas");
 const ctx = canvas.getContext("2d");
 const ui = {
   name: $(".tsp-name"), sub: $(".tsp-sub"), start: $(".tsp-start"), startNote: $(".tsp-start small"),
-  tip: $(".tsp-tip"), play: $(".tsp-play"), next: $(".tsp-next"), restart: $(".tsp-restart"),
+  tip: $(".tsp-tip"), play: $(".tsp-play"), next: $(".tsp-next"), end: $(".tsp-end"), restart: $(".tsp-restart"),
   scrub: $(".tsp-scrub"), buffer: $(".tsp-buffer"), time: $(".tsp-time"), speed: $(".tsp-speed"),
   state: $(".tsp-state"), msg: $(".tsp-msg"), count: $(".tsp-count"), rows: $(".tsp-rows-body"),
   empty: $(".tsp-empty"), csv: $(".tsp-csv"), deadline: $(".tsp-deadline"), kpis: $(".tsp-kpis"),
-  note: $(".tsp-score-note"), add: $(".tsp-add"), script: $(".tsp-script"),
+  note: $(".tsp-score-note"), script: $(".tsp-script"),
+  used: $(".tsp-used"), params: $(".tsp-params"), outcome: $(".tsp-note"),
 };
 const ICON = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L18.6 12z"/></svg>',
@@ -34,10 +37,11 @@ let series = null; // parsed props.series
 let stream = null; // latest props.stream of the current configuration
 let seenSeries; // last props.series and props.stream read
 let seenStream;
-let token = null; // configuration on screen: payloads of other ones are stale
+let seenEvaluation;
+let token = 0; // replay on screen: payloads of earlier ones are stale
 let cursor = 0; // samples observed: indices 0 .. cursor - 1
 let playing = false;
-let pending = null; // what to do once the detector has started: "play", "next" or {seek}
+let pending = null; // what to do once the detector has started: "play", "next", "end" or {seek}
 let lastTime = null;
 let revealed = 0; // alarms raised so far (detection_time < cursor)
 const flashes = new Map(); // alarm index -> time it was raised on screen
@@ -52,7 +56,7 @@ let deadlineTimer = null;
 
 const fmt = (v) => Math.round(v).toLocaleString("en-US");
 const plural = (k, word) => `${fmt(k)} ${word}${k === 1 ? "" : "s"}`;
-const computed = () => !!stream && (stream.status === "computing" || stream.status === "done" || stream.status === "error");
+const computed = () => !!stream && ["computing", "done", "stopped", "error"].includes(stream.status);
 const frontier = () => (series && computed() ? Math.min(series.n, stream.frontier) : 0);
 const events = () => (stream && token === stream.token && stream.events) || [];
 const deadline = () => Math.max(1, Math.round(Number(ui.deadline.value) || 50));
@@ -79,30 +83,41 @@ function loadSeries(payload) {
     }
     series = { ...payload, lo, hi, m, pmin, pmax, dims: lo.length };
     ui.scrub.max = String(payload.n);
+    ui.deadline.value = String(payload.deadline || 50);
   }
   rewind();
 }
 
 function loadStream(payload) {
   seenStream = payload;
-  if (!payload) return;
-  if (payload.status === "idle") {
-    // a new configuration: back to the start, nothing computed yet
+  if (!payload || payload.token < token) return; // late message of an earlier replay
+  if (payload.token > token) {
+    // a new configuration or a new run: back to the start
     token = payload.token;
-    stream = payload;
+    const wanted = pending;
     rewind();
+    pending = payload.status === "idle" ? null : wanted || (payload.autoplay ? "play" : null);
+  }
+  stream = payload;
+  if (payload.status === "idle") {
+    updateUI();
     return;
   }
-  if (payload.token !== token) return; // a detector run of an earlier configuration
-  stream = payload;
   if (revealed > stream.events.length) rebuildRows();
-  if (stream.status === "error") {
+  if (stream.status === "error" || stream.status === "stopped") {
     pending = null;
-    if (cursor >= frontier()) playing = false;
+    if (stream.status === "stopped" || cursor >= frontier()) playing = false;
   }
   if (pending) runPending();
   syncReveal();
   dirty = true;
+  updateUI();
+}
+
+function loadEvaluation(payload) {
+  seenEvaluation = payload;
+  if (!payload || !stream || payload.token !== token) return;
+  stream = { ...stream, evaluation: payload };
   updateUI();
 }
 
@@ -139,6 +154,7 @@ function runPending() {
   pending = null;
   if (action === "play") startPlaying();
   else if (action === "next") nextAlarm();
+  else if (action === "end") showEnd();
   else if (action && action.seek != null) seek(action.seek);
 }
 
@@ -163,7 +179,25 @@ function togglePlay() {
     updateUI();
     return;
   }
+  if (stream && (stream.status === "stopped" || stream.status === "error") && cursor >= frontier()) {
+    stream = { ...stream, status: "idle" }; // nothing more to show: run again
+  }
   if (requestDetector("play")) startPlaying();
+}
+
+function showEnd() {
+  // every alarm at once, without waiting for the playback
+  if (!requestDetector("end")) return;
+  playing = false;
+  if (stream.status === "computing") pending = "end";
+  seek(frontier());
+}
+
+function halt() {
+  playing = false;
+  pending = null;
+  if (stream && stream.status === "starting") stream = { ...stream, status: "idle" };
+  updateUI();
 }
 
 function nextAlarm() {
@@ -253,12 +287,13 @@ function rebuildRows() {
 
 // ------------------------------------------------------------------ status and controls
 function statusText() {
-  if (!series) return ["No series", "Pick a series in the Workbench, or load the online example."];
+  if (!series) return ["No series", "Pick a series in the rail."];
   if (!stream) return ["Ready", ""];
   const n = series.n;
   const raised = plural(revealed, "alarm");
   if (stream.status === "error") return ["Error", stream.message || "The detector failed."];
   if (stream.status === "idle") return ["Ready", `Press play: ${fmt(n)} samples arrive one by one, the detector sees each only when it arrives.`];
+  if (stream.status === "stopped" && cursor >= frontier()) return ["Stopped", `${raised} up to sample ${fmt(frontier())}. Run again to restart.`];
   if (stream.status === "starting") return ["Starting", "Starting the detector…"];
   const waiting = playing && cursor >= frontier() && frontier() < n;
   if (waiting) return ["Waiting", `The detector is at sample ${fmt(frontier())}.`];
@@ -282,8 +317,8 @@ function updateUI() {
   ui.play.setAttribute("aria-label", playing ? "Pause" : "Play");
   ui.play.title = playing ? "Pause (space)" : "Play (space)";
   const usable = !!series && !!stream && stream.status !== "error";
-  for (const button of [ui.play, ui.next, ui.restart]) button.disabled = !series || !stream;
-  ui.play.disabled = !usable && !(stream && stream.status === "error" && cursor < frontier());
+  for (const button of [ui.play, ui.next, ui.end, ui.restart]) button.disabled = !series || !stream;
+  ui.play.disabled = !series || !stream;
   ui.scrub.disabled = !series;
   ui.start.hidden = !(usable && cursor === 0 && !playing && !pending);
   if (series && stream) {
@@ -292,6 +327,12 @@ function updateUI() {
   }
   ui.name.textContent = (stream && stream.title) || "Online replay";
   ui.sub.textContent = (stream && stream.subtitle) || (series ? series.name : "");
+  ui.used.hidden = !(stream && stream.params);
+  ui.params.textContent = (stream && stream.params) || "";
+  // like the scores, what the run shows waits for the end of the playback
+  const over = !!series && cursor >= series.n;
+  ui.outcome.hidden = !(over && stream && stream.note);
+  ui.outcome.textContent = (stream && stream.note) || "";
   const list = events();
   ui.count.textContent = String(revealed);
   ui.empty.hidden = revealed > 0;
@@ -314,12 +355,10 @@ let scoresKey = "";
 function renderScores() {
   const done = !!series && !!stream && stream.status === "done" && cursor >= series.n;
   const evaluation = stream && stream.evaluation;
-  const key = JSON.stringify([done, evaluation, stream && stream.added, stream && stream.token]);
+  const key = JSON.stringify([done, evaluation, token]);
   if (key === scoresKey) return;
   scoresKey = key;
   ui.script.disabled = !stream || stream.status !== "done";
-  ui.add.disabled = !done || !!(stream && stream.added);
-  ui.add.textContent = stream && stream.added ? "Added to the Workbench runs ✓" : "Add to the Workbench runs";
   if (!done || !evaluation) {
     ui.kpis.innerHTML = "";
     ui.note.textContent = "Scores appear when the replay reaches the last sample.";
@@ -723,6 +762,7 @@ function showTip() {
 ui.play.addEventListener("click", togglePlay);
 ui.start.addEventListener("click", togglePlay);
 ui.next.addEventListener("click", nextAlarm);
+ui.end.addEventListener("click", showEnd);
 ui.restart.addEventListener("click", () => {
   playing = false;
   seek(0);
@@ -772,6 +812,8 @@ root.addEventListener("keydown", (event) => {
     seekRequest(cursor - Math.max(1, n / 100));
   } else if (event.key === "n") {
     nextAlarm();
+  } else if (event.key === "e") {
+    showEnd();
   }
 });
 ui.csv.addEventListener("click", () => {
@@ -790,9 +832,6 @@ ui.deadline.addEventListener("input", () => {
     if (stream && stream.status === "done") trigger("submit", { token, deadline: deadline() });
   }, 350);
 });
-ui.add.addEventListener("click", () => {
-  if (stream && stream.status === "done") trigger("select", { action: "add", token, deadline: deadline() });
-});
 ui.script.addEventListener("click", () => {
   if (stream && stream.status === "done") trigger("select", { action: "script", token, deadline: deadline() });
 });
@@ -805,14 +844,18 @@ for (const node of [document.documentElement, document.body]) {
 }
 new ResizeObserver(resize).observe(canvas);
 
+window.addEventListener("tsseg-stop", halt);
+
 // ------------------------------------------------------------------ loop
 function frame(now) {
   if (!element.isConnected) {
     themeWatch.disconnect();
+    window.removeEventListener("tsseg-stop", halt);
     return;
   }
   if (props.series !== seenSeries) loadSeries(props.series);
   if (props.stream !== seenStream) loadStream(props.stream);
+  if (props.evaluation !== seenEvaluation) loadEvaluation(props.evaluation);
   if (playing && series) {
     if (lastTime != null) {
       const speed = Number(ui.speed.value) || 1;

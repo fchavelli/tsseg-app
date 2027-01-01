@@ -8,7 +8,7 @@ the environment from the file alone.
 
 A run holds what the script needs under ``"replay"``: the class, the typed
 parameters, and either the seed of NumPy's generator (``numpy_seed``) or the
-settings of the stream (``channel``, ``normalization``).
+``channel`` of the stream.
 """
 
 from __future__ import annotations
@@ -37,17 +37,6 @@ SEED_PARAMETERS = ("random_state", "seed", "mcmc_seed")
 # Modules that can change the numbers, whatever the detector (numba when installed)
 NUMERICAL_MODULES = ("numpy", "scipy", "sklearn", "pandas", "statsmodels", "numba")
 PACKAGES = {"sklearn": "scikit-learn"}  # where the package is not named as its module
-
-CAUSAL_FUNCTION = '''def causal_zscore(X):
-    """Standardise each point with the mean and spread of the points up to it."""
-    out, mean, m2 = np.empty_like(X), np.zeros(X.shape[1]), np.zeros(X.shape[1])
-    for i, x in enumerate(X):
-        delta = x - mean
-        mean = mean + delta / (i + 1)
-        m2 = m2 + delta * (x - mean)
-        scale = np.sqrt(np.maximum(m2 / (i + 1), 0))
-        out[i] = (x - mean) / np.where(scale > 1e-12, scale, 1.0)
-    return out'''
 
 
 # ---------------------------------------------------------------------------
@@ -184,8 +173,6 @@ def python_script(
     """
     import tsseg.algorithms as algorithms
 
-    from .online import CAUSAL
-
     replay = run["replay"]
     cls_name = replay["cls"]
     stream = "channel" in replay
@@ -193,7 +180,6 @@ def python_script(
     if not data.has_ground_truth:
         cpd_metrics, sd_metrics, max_delay = [], [], None
     sd_metrics = sd_metrics if states else []
-    causal = stream and replay["normalization"] == CAUSAL
 
     metrics = {CPD_METRICS[m]["class"].__name__ for m in cpd_metrics}
     metrics |= {STATE_METRICS[m]["class"].__name__ for m in sd_metrics}
@@ -226,8 +212,6 @@ def python_script(
             names = "(\n    " + names.replace(", ", ",\n    ") + ",\n)"
         imports.append(f"from tsseg.metrics import {names}")
     out.append("\n".join(imports))
-    if causal:
-        out.append(f"\n{CAUSAL_FUNCTION}\n")
 
     if mocap:
         out.append(f"X, y = load_mocap(trial={data.mocap_trial}, return_X_y=True)\nX = np.asarray(X, dtype=float)")
@@ -239,9 +223,7 @@ def python_script(
         )
     if stream and replay["channel"] != "all":
         out[-1] += f"\nX = X[:, [{int(replay['channel'])}]]  # the channel of the stream"
-    if causal:
-        out[-1] += "\nX = causal_zscore(X)"
-    elif not stream:
+    if not stream:
         out.append(
             "# Each channel is standardised over the whole series, as in the demo\n"
             "spread = X.std(axis=0)\n"

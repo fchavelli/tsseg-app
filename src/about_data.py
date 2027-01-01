@@ -156,7 +156,7 @@ METRIC_ENTRIES: Sequence[MetricEntry] = (
     MetricEntry(
         "Online F1@D",
         "CPD",
-        "Online tab: alarm-time precision / recall / F1 under a detection deadline, "
+        "Online mode: alarm-time precision / recall / F1 under a detection deadline, "
         "with detection delay, false-alarm rate and localization error",
     ),
     MetricEntry(

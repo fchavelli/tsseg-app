@@ -13,11 +13,12 @@ from tsseg.algorithms.base_online import BaseOnlineSegmenter, make_events  # noq
 from src.algorithms import DetectorInfo, get_all_detectors  # noqa: E402
 from src.data import TimeSeriesData  # noqa: E402
 from src.online import (  # noqa: E402
-    CAUSAL,
-    RAW,
-    CausalNormalizer,
     OnlineSession,
+    default_deadline,
     evaluation_payload,
+    new_token,
+    same_alarms,
+    same_replay,
     series_payload,
     stream_payload,
 )
@@ -53,14 +54,13 @@ class RecordingDetector(BaseOnlineSegmenter):
         raise AssertionError("Replay must never use batch finalization")
 
 
-@pytest.mark.parametrize("normalization", [RAW, CAUSAL])
-def test_replay_is_invariant_to_chunks(data, normalization):
+def test_replay_is_invariant_to_chunks(data):
     # FOCuS calibrates its threshold on the first 300 points by default, the whole
     # fixture: the fixed threshold lets it alarm at the changes (100 and 200)
     params = {"n_calibration": 0}
     logs = []
     for size in [1, 17, 250]:
-        session = OnlineSession.create(data, info_for(FOCuSDetector), params, normalization=normalization)
+        session = OnlineSession.create(data, info_for(FOCuSDetector), params)
         session.advance(size)
         assert session.cursor == size
         while not session.complete:
@@ -69,7 +69,7 @@ def test_replay_is_invariant_to_chunks(data, normalization):
         assert len(session.events) >= 2
         logs.append(session.events.copy())
     # the app ingests the stream in time slices: same alarms, same detection times
-    sliced = OnlineSession.create(data, info_for(FOCuSDetector), params, normalization=normalization)
+    sliced = OnlineSession.create(data, info_for(FOCuSDetector), params)
     while not sliced.complete:
         sliced.advance_for(0.0, block_size=40)  # one block per call
     logs.append(sliced.events.copy())
@@ -86,19 +86,6 @@ def test_updates_see_only_observed_samples_without_finalization(data):
     np.testing.assert_array_equal(np.concatenate(session.detector.blocks), data.signal)
     session.advance(1000)
     assert len(session.detector.blocks) == 2
-
-
-def test_normalization_uses_only_prefix_and_is_chunk_independent():
-    X = np.array([[2, 10], [4, 10], [8, 10], [10000, -4000]], dtype=float)
-    full = CausalNormalizer().transform(X)
-    normalizer = CausalNormalizer()
-    split = np.concatenate([normalizer.transform(X[:2]), normalizer.transform(X[2:])])
-    np.testing.assert_array_equal(full, split)
-    for i in range(len(X)):
-        prefix = X[: i + 1]
-        scale = prefix.std(axis=0)
-        expected = (X[i] - prefix.mean(axis=0)) / np.where(scale > 1e-12, scale, 1)
-        np.testing.assert_allclose(full[i], expected)
 
 
 def test_sessions_and_reset_do_not_share_detector_state(data):
@@ -183,16 +170,16 @@ def test_player_series_is_compact_and_envelopes_long_series(data):
 
 
 def test_player_stream_reports_alarms_and_scores(data):
-    idle = stream_payload(None, "t0", "idle", title="FOCuS")
+    idle = stream_payload(None, 1, "idle", title="FOCuS")
     assert idle["events"] == [] and idle["frontier"] == 0 and idle["title"] == "FOCuS"
     session = OnlineSession.create(data, info_for(FOCuSDetector), {})
     session.advance(150)
-    payload = stream_payload(session, "t1", "computing")
-    assert payload["frontier"] == 150 and payload["token"] == "t1"
+    payload = stream_payload(session, 2, "computing")
+    assert payload["frontier"] == 150 and payload["token"] == 2
     assert all(p <= d < 150 for p, d, _ in payload["events"])
     session.advance(1000)
     session.detector.events_ = make_events([98, 199], [105, 230], [2.0, np.nan])
-    payload = stream_payload(session, "t1", "done", evaluation=evaluation_payload(session, 10))
+    payload = stream_payload(session, 2, "done", evaluation=evaluation_payload(session, 10))
     assert payload["events"] == [[98, 105, 2.0], [199, 230, None]]
     rows = {row["label"]: row["value"] for row in payload["evaluation"]["rows"]}
     assert rows["F1@10"] == 0.5 and rows["Mean delay"] == 5
@@ -209,7 +196,16 @@ def test_player_template_is_static_and_script_parses():
 
     # gr.HTML fills ${...} and {{...}} from props: the player template must hold none
     assert "${" not in PLAYER_HTML and "{{" not in PLAYER_HTML
-    for selector in ["tsp-play", "tsp-scrub", "tsp-rows-body", "tsp-kpis", "tsp-add", "tsp-deadline"]:
+    for selector in [
+        "tsp-play",
+        "tsp-end",
+        "tsp-scrub",
+        "tsp-rows-body",
+        "tsp-kpis",
+        "tsp-params",
+        "tsp-note",
+        "tsp-deadline",
+    ]:
         assert selector in PLAYER_HTML and selector in PLAYER_JS
     node = shutil.which("node")
     if node is None:
@@ -218,13 +214,86 @@ def test_player_template_is_static_and_script_parses():
     subprocess.run([node, "-e", body], input=PLAYER_JS, text=True, check=True)
 
 
-def test_rail_helpers_describe_the_stream(data):
-    from src.online_ui import channel_choices, describe, source_card_html
+def test_a_stream_uses_every_channel_by_default(data):
+    from src.online_ui import channel_choices, describe
 
     info = info_for(FOCuSDetector)
     assert channel_choices(data, info) == ([("Channel 0", "0")], "0")
-    assert "3 true changes" not in source_card_html(data) and "2 true changes" in source_card_html(data)
-    assert describe(info, data, "0", CAUSAL)["subtitle"].endswith("channel 0 · causal z-score")
+    assert describe(info, data, "all")["subtitle"].endswith("1 channel")
+    wide = TimeSeriesData(np.zeros((50, 3)), name="Wide")
+    choices, value = channel_choices(wide, info)
+    assert value == "all" and choices[0] == ("All 3 channels", "all") and len(choices) == 4
+    assert describe(info, wide, "all")["subtitle"].endswith("all 3 channels")
+    wide.signal[:, 2] = np.arange(50)  # a detector of one channel starts on the most active one
+    choices, value = channel_choices(wide, info_for(UnivariateRecorder))
+    assert value == "2" and "all" not in dict(choices).values()
+
+
+def test_deadline_follows_the_length_of_the_segments(data):
+    assert default_deadline(data) == 20  # segments of 100
+    assert default_deadline(TimeSeriesData(data.signal)) == 50
+    long = TimeSeriesData(np.zeros((4000, 1)), ground_truth=np.repeat([0, 1, 2, 3], 1000))
+    assert series_payload(long)["deadline"] == default_deadline(long) == 200
+
+
+def test_replays_are_numbered_in_order():
+    first, second = new_token(), new_token()
+    assert first < second < 2**53  # exact in the browser
+
+
+def test_a_run_shows_what_was_changed_and_what_it_did(data):
+    from src.online_presets import apply_preset
+    from src.online_ui import changed_params, outcome_note
+    from src.params import get_param_info
+    from src.scoring import score_runs
+
+    info = info_for(FOCuSDetector)
+    first, others = apply_preset("no preset", get_param_info(FOCuSDetector, data_ctx={"n_channels": 1}))
+    start = {p["name"]: p["default"] for p in first + others}
+    assert changed_params(first + others, start) == {}
+    assert changed_params(first + others, {**start, "threshold": 3.0}) == {"threshold": 3.0}
+
+    runs = []
+    for changed in ({}, {"threshold": 21.0}):
+        session = OnlineSession.create(data, info, {"n_calibration": 0, **changed})
+        session.changed = changed
+        session.advance(1000)
+        session.detector.events_ = make_events([98, 199], [105, 230], [2, 3])
+        if runs:
+            assert "Exactly the alarms of run 1" in outcome_note(session, data, runs)
+            assert "deadline D = 5" in outcome_note(session, data, runs, deadline=5)  # latencies 7 and 31
+            assert "deadline" not in outcome_note(session, data, runs, deadline=100)
+            assert same_alarms(session.events, runs, {**session.replay(), "channel": "0"}) is None  # other channels
+            again = runs[0]["replay"]
+            assert same_replay(runs[0], again) and same_alarms(session.events, runs, again) is None  # nothing changed
+        runs.append(session.comparison_run())
+    table, _, _ = score_runs(data, runs, ["Covering"], [])
+    assert table["Parameters"].tolist() == ["defaults of the demo", "threshold=21.0"]
+
+
+def test_presets_name_real_parameters():
+    from src.online_presets import ONLINE_PRESETS, apply_preset, start_values
+    from src.params import get_param_info, validate_params_for_detector
+
+    detectors = get_all_detectors()
+    for name, own in ONLINE_PRESETS.items():
+        assert name in detectors and detectors[name].is_online, name
+        if not detectors[name].is_available:
+            continue
+        cls = detectors[name].cls
+        known = {p["name"] for p in get_param_info(cls, data_ctx={"n_channels": 4})}
+        assert set(own) <= {"values", "mocap", "show", "help", "note"}, name
+        named = [own.get(key, {}) for key in ("values", "mocap", "show", "help")]
+        assert {param for part in named for param in part} <= known, name
+        for mocap in (False, True):
+            values = start_values(name, mocap)
+            _, _, errors = validate_params_for_detector(cls, values, data_ctx={"n_channels": 4})
+            assert not errors, (name, errors)
+            fields = sum(apply_preset(name, get_param_info(cls, data_ctx={"n_channels": 4}), mocap), [])
+            assert {p["name"] for p in fields} == known
+            start = {p["name"]: p["default"] for p in fields}
+            assert start.items() >= values.items()
+            assert start.get("random_state", 0) == 0  # two runs differ by their parameters only
 
 
 def test_online_discovery_inherits_tags_and_stays_out_of_batch_menu():
