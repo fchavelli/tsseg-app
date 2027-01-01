@@ -295,7 +295,7 @@ def online_player() -> SimpleNamespace:
 
 def wire_online(rail, view, data_state, runs_state, after, max_runs) -> None:
     """Connect the controls, the player and the runs. ``after`` refreshes the views of the Workbench."""
-    from .workbench_ui import rail_step_html
+    from .workbench_ui import RENDER_OPTIONS, rail_step_html
 
     online, player, script_file = rail.online, view.player, view.script_file
     detector, channel, run_btn, stop_btn, feedback = rail.detector, rail.channel, rail.run, rail.stop, rail.feedback
@@ -342,8 +342,8 @@ def wire_online(rail, view, data_state, runs_state, after, max_runs) -> None:
     with rail.params_area:
         # Not from the channel menu: a new series would send its previous value, which the
         # updated menu refuses ("all" for a single channel), and leave the player stuck
-        # One at a time: two overlapping renders would each keep their listeners, and Run would start twice
-        @gr.render(inputs=form, show_progress="hidden", concurrency_limit=1)
+        # Not at page load either: see the parameter panel of the Workbench
+        @gr.render(inputs=form, triggers=[form.change], **RENDER_OPTIONS)
         def render_online_params(current):
             name, channels, mocap = current
             if name not in online:
