@@ -33,7 +33,7 @@ from .online import (
 from .params import get_param_info
 from .snippet import python_script, write_download
 from .utils import parse_user_value
-from .workbench_ui import SCRIPT_LABEL, rail_step_html
+from .workbench_ui import RENDER_OPTIONS, SCRIPT_LABEL, rail_step_html
 
 logger = logging.getLogger(__name__)
 
@@ -322,7 +322,7 @@ def mount_online_tab(data_state, runs_state, detectors) -> SimpleNamespace:
         with params_area:
             # Not from the channel menu: a new series would send its previous value, which the
             # updated menu refuses ("all" for a single channel), and leave the player stuck
-            @gr.render(inputs=form, show_progress="hidden")
+            @gr.render(inputs=form, triggers=[form.change], **RENDER_OPTIONS)
             def render_online_params(current):
                 name, channels = current
                 if name not in online:

@@ -84,6 +84,11 @@ _SEG_LIKE = {"n_segments"}
 
 TRUTH, NONE = "truth", "none"
 
+# Parameter panels of the Workbench and Online tabs. One render at a time: Gradio keeps the
+# components of a session in one dictionary, and two renders at once fail with "dictionary
+# changed size during iteration" or DuplicateBlockError. A render takes milliseconds.
+RENDER_OPTIONS = dict(show_progress="hidden", concurrency_limit=1, concurrency_id="param-panels")
+
 
 # ============================================================================
 # Detectors
@@ -695,8 +700,13 @@ def mount_workbench_tab(data_state, data_ctx_state, runs_state, detectors) -> Si
         )
 
         with params_area:
-
-            @gr.render(inputs=[detector_dropdown, data_ctx_state], show_progress="hidden")
+            # Not at page load: this tab is hidden then, and Gradio 6.6 never shows a panel
+            # whose first content came before the series. The series renders it when it arrives.
+            @gr.render(
+                inputs=[detector_dropdown, data_ctx_state],
+                triggers=[detector_dropdown.change, data_ctx_state.change],
+                **RENDER_OPTIONS,
+            )
             def render_params(detector_name, data_ctx):
                 if not detector_name or detector_name not in detectors:
                     gr.Markdown("*Pick a detector.*")
