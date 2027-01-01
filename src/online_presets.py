@@ -106,14 +106,13 @@ ONLINE_PRESETS: dict[str, dict[str, Any]] = {
         "mocap": {"window_size": 40, "normalize": False},
         "show": ["sliding_window_size", "window_size", "threshold"],
         "help": {
-            "sliding_window_size": "Recent points compared, one change at most. No alarm comes before this many.",
+            "sliding_window_size": "Recent points compared, one change at most. No alarm in the first 300 or so.",
             "window_size": "Length of the patterns compared. Alarms come at least 5 times this length after a change.",
             "threshold": "Higher values give more alarms (0.3 to 0.9).",
         },
-        "note": "FLOSS is slow (about 15 seconds for 5,000 points) and looks for changes of shape, not of level.",
+        "note": "FLOSS looks for changes of shape, not of level.",
     },
     "Bagel": {
-        "mocap": {"threshold_factor": 3.0},
         "show": ["threshold_factor", "n_calibration", "change_scale"],
         "help": {
             "threshold": _FLOOR,
@@ -125,6 +124,7 @@ ONLINE_PRESETS: dict[str, dict[str, Any]] = {
         },
     },
     "MSSA": {
+        "mocap": {"base_size": 400, "threshold_factor": 20.0},
         "show": ["base_size", "threshold_factor", "lag"],
         "help": {
             "base_size": "Points used to learn what is normal. No alarm meanwhile: keep it below a segment.",

@@ -3,7 +3,7 @@
 
 # Core – install tsseg with selected extras for HF Space
 # Extras for every detector enabled in the app (TensorFlow detectors are excluded).
-tsseg[torch,prophet,aeon,accelerators,tglad,beast,changeforest,fluss] @ git+https://github.com/fchavelli/tsseg.git@9bc88ba411676e063365873d55b196879d27366c
+tsseg[torch,prophet,aeon,accelerators,tglad,beast,changeforest,fluss] @ git+https://github.com/fchavelli/tsseg.git@9123dfd364fbbf4c5d424cf33cc5569a1af4e645
 
 # Web framework
 gradio>=6,<7
